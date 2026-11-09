@@ -1,3 +1,4 @@
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -9,6 +10,8 @@ class Settings(BaseSettings):
     port: int = 8000
     cors_origins: str = "*"
     database_url: str = "sqlite:///./health_assistant.db"
+    database_startup_retries: int = Field(default=10, ge=1, le=60)
+    database_startup_retry_seconds: float = Field(default=1.0, gt=0, le=30)
     upload_dir: str = "./uploads"
     auth_token_secret: str = "dev-health-assistant-change-me"
     auth_token_ttl_seconds: int = 7 * 24 * 60 * 60
@@ -30,9 +33,16 @@ class Settings(BaseSettings):
     web_search_timeout_seconds: int = 8
     web_search_max_results: int = 5
     web_search_domains: str = "gov.cn,nhc.gov.cn,nmpa.gov.cn,who.int,cdc.gov,mayoclinic.org,medlineplus.gov"
-    ocr_python: str = "/Volumes/SHARE/ocr/.venv/bin/python"
+    ocr_python: str = "/usr/bin/python"
     ocr_output_dir: str = "./uploads/ocr"
     ocr_timeout_seconds: int = 600
+    ocr_medicine_timeout_seconds: int = Field(default=300, ge=30, le=1200)
+    ocr_max_side: int = Field(default=2400, ge=640, le=4800)
+    ocr_max_image_pixels: int = Field(default=40_000_000, ge=1_000_000, le=100_000_000)
+    ocr_max_pending_jobs: int = Field(default=2, ge=1, le=20)
+    ocr_use_orientation: bool = True
+    ocr_use_unwarping: bool = True
+    ocr_save_engine_result: bool = False
     leaflet_output_dir: str = "./uploads/leaflets"
     leaflet_browser_timeout_seconds: int = 30
     leaflet_browser_ready_timeout_seconds: int = 8
@@ -41,6 +51,15 @@ class Settings(BaseSettings):
     leaflet_browser_headless: bool = True
     leaflet_browser_max_retries: int = 1
     leaflet_admin_user_ids: str = ""
+    wechat_app_id: str = ""
+    wechat_app_secret: str = ""
+    notifications_enabled: bool = False
+    notification_templates: str = "{}"
+    notification_field_mapping: str = '{}'
+    notification_page: str = "pages-sub/medicine_manage/medicine_manage"
+    notification_poll_seconds: int = Field(default=30, ge=1, le=3600)
+    notification_http_timeout_seconds: int = Field(default=10, ge=1, le=60)
+    notification_max_attempts: int = Field(default=3, ge=1, le=10)
     rag_min_score: float = 1.0
     rag_top_k: int = 4
     rag_candidate_k: int = 20

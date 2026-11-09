@@ -1,7 +1,7 @@
 {
-    "name" : "my-uniapp-demo",
+    "name" : "健康助手",
     "appid" : "",
-    "description" : "",
+    "description" : "个人健康档案、报告与药箱管理",
     "versionName" : "1.0.0",
     "versionCode" : "100",
     "transformPx" : false,

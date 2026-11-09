@@ -29,6 +29,10 @@
       }
     },
     {
+      "path": "pages/report_detail/report_detail",
+      "style": { "navigationStyle": "custom", "navigationBarTextStyle": "white" }
+    },
+    {
       "path": "pages/visit_records/visit_records",
       "style": {
         "navigationStyle": "custom",
@@ -60,11 +64,15 @@
           "style": { "navigationStyle": "custom", "navigationBarTextStyle": "white" }
         },
         {
-          "path": "ocr_scan/medicine_ocr",
+          "path": "medicine_manage/medicine_manage",
           "style": { "navigationStyle": "custom", "navigationBarTextStyle": "white" }
         },
         {
-          "path": "medicine_form/medicine_form",
+          "path": "medicine_detail/medicine_detail",
+          "style": { "navigationStyle": "custom", "navigationBarTextStyle": "white" }
+        },
+        {
+          "path": "visit_form/visit_form",
           "style": { "navigationStyle": "custom", "navigationBarTextStyle": "white" }
         },
         {

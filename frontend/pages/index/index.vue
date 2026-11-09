@@ -42,42 +42,46 @@
       </view>
     </view>
 
+    <view v-if="dashboardError" class="dashboard-error"><text>{{ dashboardError }}</text><text @click="loadDashboard">重试</text></view>
     <view class="dashboard-hero">
       <view class="hero-copy">
         <text class="greet-date">{{ todayLabel }} · 智能健康管家</text>
-        <text class="greet-title">早安，王先生</text>
-        <text class="hero-summary">今天也要照顾好自己，先看看你的健康安排。</text>
+        <text class="greet-title">{{ profile.name ? `你好，${profile.name}` : '你好' }}</text>
+        <text class="hero-summary">{{ profileSummary }}</text>
       </view>
       <view class="greet-score">
-        <text class="greet-score-value">82</text>
-        <text class="greet-score-label">健康评分</text>
+          <text class="greet-score-value">{{ profileCompletion }}%</text>
+          <text class="greet-score-label">档案完整度</text>
       </view>
     </view>
 
     <view class="today-focus" @click="toggleNotifications">
       <view class="focus-icon"><text>!</text></view>
-      <view class="focus-copy"><text class="focus-title">今天有 {{ pendingCount }} 项事项需要关注</text><text class="focus-desc">报告确认、药品库存和健康资料都可以在这里处理</text></view>
+      <view class="focus-copy">      <text class="focus-title">{{ pendingCount ? `有 ${pendingCount} 项资料提醒` : '当前没有待处理提醒' }}</text><text class="focus-desc">{{ dashboardReminderSummary }}</text></view>
       <text class="focus-arrow">›</text>
     </view>
 
     <view class="section-head overview-head"><view><text class="section-kicker">TODAY</text><text class="section-title">健康概览</text></view><text class="section-link" @click="goRecord">查看全部</text></view>
-    <view class="metric-strip">
-      <view class="metric-item"><text class="metric-value">128<text class="metric-unit">/ 82</text></text><text class="metric-label">血压 mmHg</text><text class="metric-status">最近一次</text></view>
-      <view class="metric-item"><text class="metric-value">72</text><text class="metric-label">心率 bpm</text><text class="metric-status good">状态稳定</text></view>
-      <view class="metric-item"><text class="metric-value">6.1</text><text class="metric-label">血糖 mmol/L</text><text class="metric-status">最近一次</text></view>
+    <view v-if="latestMetrics.length" class="metric-strip">
+      <view class="metric-item" v-for="metric in latestMetrics" :key="metric.label + metric.unit">
+        <text class="metric-value">{{ metric.value }}</text><text class="metric-label">{{ metric.label }} {{ metric.unit }}</text><text class="metric-status">{{ metric.date }} · 已归档</text>
+      </view>
     </view>
+    <view v-else class="metric-strip empty-metrics"><text>当前账号暂无已归档指标</text></view>
 
     <view class="trend-card">
       <view class="section-head compact">
-        <text class="section-title">近 7 天血压趋势</text>
+        <text class="section-title">已归档指标趋势</text>
         <text class="section-link" @click="goRecord">查看详情</text>
       </view>
-      <view class="trend-chart">
-        <view class="trend-bar" v-for="item in pressureTrend" :key="item.day">
-          <view class="trend-track"><view class="trend-fill" :style="{ height: item.value + '%' }"></view></view>
-          <text class="trend-label">{{ item.day }}</text>
+      <view v-if="recentTrends.length" class="trend-list">
+        <view v-for="trend in recentTrends" :key="trend.label + trend.unit" class="trend-row">
+          <text class="trend-name">{{ trend.label }} · {{ trend.unit }}</text>
+          <text class="trend-values">{{ trend.points.map(point => `${point.date} ${point.value}`).join('  →  ') }}</text>
+          <text class="trend-note">{{ trend.delta === null ? '记录不足，暂不计算变化' : `变化量 ${trend.delta}；不代表诊断` }}</text>
         </view>
       </view>
+      <text v-else class="trend-empty">暂无足够的已确认记录用于趋势比较</text>
     </view>
 
     <view class="section-head quick-head">
@@ -103,20 +107,26 @@
 import FloatingAction from '@/components/FloatingAction/FloatingAction.vue'
 import { smoothNavigateTo, smoothSwitchTab } from '@/utils/router.js'
 import { getStorage, setStorage } from '@/store/storage.js'
+import { getUserState } from '@/store/user.js'
+import { analyzeTrends } from '@/services/modules/workflow.service.js'
+import { getHealthProfile, getHealthRecords } from '@/services/modules/health.service.js'
+import { getCabinetOverview } from '@/services/modules/cabinet.service.js'
 
 const NOTIFICATION_STATE_KEY = 'health_notification_state'
+const notificationStorageKey = ownerId => `${NOTIFICATION_STATE_KEY}:${ownerId}`
 
 export default {
   components: { FloatingAction },
-  onShow() {
-    this.restoreNotificationState()
-  },
+  onShow() { this.loadDashboard() },
   data() {
     return {
-      pressureTrend: [
-        { day: '一', value: 62 }, { day: '二', value: 68 }, { day: '三', value: 74 },
-        { day: '四', value: 71 }, { day: '五', value: 82 }, { day: '六', value: 78 }, { day: '日', value: 86 }
-      ],
+      profile: {},
+      reports: [],
+      records: [],
+      trendResult: null,
+      dashboardLoading: false,
+      dashboardError: '',
+      cabinetDataAvailable: true,
       quickActions: [
         { icon: '/static/icons/report.png', title: '智能识别', desc: '体检/诊断/药盒', theme: 'mint', action: 'ocr' },
         { icon: '/static/icons/record.png', title: '健康趋势', desc: '指标变化与异常', theme: 'blue', action: 'record' },
@@ -124,16 +134,35 @@ export default {
         { icon: '/static/icons/profile.png', title: '健康信息', desc: '病史与过敏史', theme: 'gray', action: 'profile' }
       ],
       notificationsOpen: false,
-      notifications: [
-        { id: 'report', title: '体检报告待确认', desc: '血压、血糖、血脂 12 项指标待确认', route: '/pages/report_library/report_library', theme: 'blue', kind: 'todo', read: false, completed: false },
-        { id: 'medicine-stock', title: '药品库存与有效期提醒', desc: '1 种药品库存偏低，1 种药品即将过期，建议优先处理', route: '/pages/medication/medication', theme: 'green', kind: 'todo', read: false, completed: false },
-        { id: 'medicine-ai', title: 'AI 用药提醒', desc: '阿司匹林存在低库存风险，建议 3 天内补货；请按医嘱监测血压', route: '/pages/medication/medication', theme: 'green', kind: 'alert', read: false, completed: false },
-        { id: 'profile', title: '健康资料待完善', desc: '补全过敏史和病史，让 AI 提醒更准确', route: '/pages-sub/healthInfo/healthInfo', theme: 'amber', kind: 'todo', read: false, completed: false },
-        { id: 'pressure', title: 'AI 异常指标预警', desc: '血压连续偏高，建议低盐饮食、规律作息并每日固定时段监测', route: '/pages/health_records/health_records', theme: 'red', kind: 'alert', read: false, completed: false }
-      ]
+      notifications: []
     }
   },
   computed: {
+    todayLabel() {
+      const now = new Date()
+      return `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日`
+    },
+    profileCompletion() {
+      const keys = ['name', 'age', 'height', 'weight', 'allergy', 'disease', 'familyHistory']
+      const filled = keys.filter(key => this.profile[key] !== '' && this.profile[key] !== 0 && this.profile[key] != null).length
+      return Math.round(filled * 100 / keys.length)
+    },
+    latestMetrics() {
+      return (this.trendResult?.trends || []).map(trend => ({
+        label: trend.label, unit: trend.unit, value: trend.points[trend.points.length - 1]?.value || '—',
+        date: trend.points[trend.points.length - 1]?.date || ''
+      })).slice(0, 3)
+    },
+    recentTrends() { return (this.trendResult?.trends || []).slice(0, 4) },
+    profileSummary() {
+      if (this.dashboardLoading) return '正在同步当前账号的健康资料。'
+      return `已归档 ${this.reports.length} 份报告、${this.records.length} 条健康记录。`
+    },
+    dashboardReminderSummary() {
+      if (this.dashboardLoading) return '正在同步当前账号的健康资料。'
+      if (!this.pendingCount) return this.cabinetDataAvailable ? `已归档 ${this.records.length} 条记录；暂无药箱提醒。` : '药箱提醒暂时无法加载，请稍后重试。'
+      return this.activeNotifications.slice(0, 2).map(item => item.desc).join('；')
+    },
     activeNotifications() {
       return this.notifications.filter((item) => !item.completed)
     },
@@ -145,20 +174,59 @@ export default {
     }
   },
   methods: {
-    restoreNotificationState() {
-      const state = getStorage(NOTIFICATION_STATE_KEY, {})
-      this.notifications = this.notifications.map((item) => ({
-        ...item,
-        read: Boolean(state[item.id]?.read),
-        completed: Boolean(state[item.id]?.completed)
-      }))
+    async loadDashboard() {
+      this.dashboardLoading = true
+      this.dashboardError = ''
+      try {
+        const [profileResult, reportsResult, recordsResult, cabinetResult] = await Promise.allSettled([
+          getHealthProfile(), getReports(), getHealthRecords(), getCabinetOverview()
+        ])
+        if ([profileResult, reportsResult, recordsResult, cabinetResult].every(result => result.status === 'rejected')) {
+          throw profileResult.reason
+        }
+        this.cabinetDataAvailable = cabinetResult.status === 'fulfilled'
+        this.profile = profileResult.status === 'fulfilled' ? profileResult.value || {} : {}
+        this.reports = reportsResult.status === 'fulfilled' && Array.isArray(reportsResult.value) ? reportsResult.value : []
+        this.records = recordsResult.status === 'fulfilled' && Array.isArray(recordsResult.value) ? recordsResult.value : []
+        try { this.trendResult = await analyzeTrends(this.records) } catch (_) { this.trendResult = { trends: [] } }
+        const state = getStorage(notificationStorageKey(getUserState().user?.id || 'guest'), {})
+        const reminders = []
+        if (this.profileCompletion < 100) reminders.push({
+          id: 'profile-incomplete', title: '健康档案待完善', desc: '补全健康信息，让个人资料更完整。',
+          route: '/pages-sub/healthInfo/healthInfo', theme: 'amber', kind: 'todo'
+        })
+        for (const reminder of (cabinetResult.status === 'fulfilled' ? cabinetResult.value?.reminders || [] : [])) reminders.push({
+          id: `medicine-${reminder.medicine_id}-${reminder.kind}`, title: reminder.name,
+          desc: this.reminderDescription(reminder), route: '/pages/medication/medication',
+          theme: reminder.kind === 'expired' ? 'red' : 'green', kind: 'alert'
+        })
+        this.notifications = reminders.map(item => ({
+          ...item, read: Boolean(state[item.id]?.read), completed: Boolean(state[item.id]?.completed)
+        }))
+      } catch (error) {
+        this.dashboardError = error?.message || '健康概览加载失败'
+        this.notifications = []
+      } finally {
+        this.dashboardLoading = false
+      }
     },
+    reminderDescription(item) {
+      const messages = {
+        unverified: '库存尚未核实，请清点实际数量。',
+        expired: '记录的有效期已过，请核对药品状态。',
+        expiry: `记录显示 ${item.days} 天后到期，请核对包装日期。`,
+        unknown_expiry: '有效期缺失，请查看药品包装。',
+        low_stock: '库存达到或低于当前设置的提醒阈值。'
+      }
+      return messages[item.kind] || '请核对药箱记录。'
+    },
+
     saveNotificationState() {
       const state = this.notifications.reduce((result, item) => {
         result[item.id] = { read: item.read, completed: item.completed }
         return result
       }, {})
-      setStorage(NOTIFICATION_STATE_KEY, state)
+      setStorage(notificationStorageKey(getUserState().user?.id || 'guest'), state)
     },
     toggleNotifications() {
       this.notificationsOpen = !this.notificationsOpen
@@ -266,11 +334,12 @@ export default {
 .today-focus { display: flex; align-items: center; gap: 16rpx; margin-top: 20rpx; padding: 22rpx 24rpx; border-radius: 18rpx; background: #FFF9ED; border: 1rpx solid #F2E0B6; }.focus-icon { width: 44rpx; height: 44rpx; flex-shrink: 0; border-radius: 50%; background: #F7D783; color: #8A5E19; font-size: 28rpx; line-height: 44rpx; text-align: center; font-weight: 700; }.focus-copy { flex: 1; min-width: 0; }.focus-title { display: block; color: #493B20; font-size: 26rpx; font-weight: 700; }.focus-desc { display: block; margin-top: 6rpx; color: #8D7B54; font-size: 21rpx; line-height: 1.4; }.focus-arrow { color: #A36C1F; font-size: 36rpx; }
 .overview-head { margin-top: 38rpx; }.section-kicker { display: block; color: #0E9F8E; font-size: 19rpx; letter-spacing: 2rpx; font-weight: 700; }.metric-strip { display: flex; margin-top: 18rpx; padding: 24rpx 8rpx; border-radius: 20rpx; background: #FFFFFF; border: 1rpx solid #DDE7E1; box-shadow: 0 8rpx 20rpx rgba(31, 72, 55, 0.04); }.metric-item { flex: 1; min-width: 0; padding: 0 12rpx; border-right: 1rpx solid #E4ECE8; }.metric-item:last-child { border-right: none; }.metric-value { display: block; color: #173F35; font-size: 34rpx; font-weight: 700; white-space: nowrap; }.metric-unit { font-size: 21rpx; font-weight: 500; }.metric-label { display: block; margin-top: 8rpx; color: #50605A; font-size: 21rpx; white-space: nowrap; }.metric-status { display: block; margin-top: 6rpx; color: #9AA9A3; font-size: 19rpx; }.metric-status.good { color: #0E9F8E; }.quick-head { margin-top: 40rpx; }
 .trend-card { margin-top: 32rpx; padding: 32rpx; border-radius: 24rpx; background: #FFFFFF; border: 1rpx solid #DDE7E1; box-shadow: 0 12rpx 28rpx rgba(31, 72, 55, 0.06); }
-.trend-chart { display: flex; justify-content: space-between; align-items: flex-end; height: 200rpx; margin-top: 24rpx; }
-.trend-bar { display: flex; flex-direction: column; align-items: center; gap: 12rpx; }
-.trend-track { width: 28rpx; height: 160rpx; border-radius: 999rpx; background: #E8F1ED; display: flex; align-items: flex-end; overflow: hidden; }
-.trend-fill { width: 100%; border-radius: 999rpx; background: #0E9F8E; }
-.trend-label { font-size: 22rpx; color: #71817A; }
+.trend-list { margin-top: 20rpx; }
+.trend-row { display: flex; flex-direction: column; gap: 8rpx; padding: 18rpx 0; border-top: 1rpx solid #E8F1ED; }
+.trend-name { color: #17231F; font-size: 25rpx; font-weight: 700; }
+.trend-values, .trend-note, .trend-empty { color: #71817A; font-size: 22rpx; line-height: 1.5; word-break: break-word; }
+.trend-empty { display: block; margin-top: 20rpx; }
+.dashboard-error { display: flex; justify-content: space-between; padding: 14rpx 20rpx; margin-bottom: 14rpx; border-radius: 12rpx; background: #FFF7ED; color: #9A5D18; font-size: 22rpx; }
 .section-head { display: flex; justify-content: space-between; align-items: center; margin-top: 48rpx; }
 .section-head.top-head { margin-top: 0; }
 .section-head.compact { margin-top: 0; }

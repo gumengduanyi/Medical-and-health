@@ -17,19 +17,24 @@ from app.services.health_workflows import analyze_trends
 
 def test_report_requires_confirmation_and_valid_date():
     with pytest.raises(ValueError, match="确认"):
-        report_service.create_report(ReportCreateRequest(name="报告"))
+        report_service.create_report(ReportCreateRequest(name="报告"), owner_id="owner")
     with pytest.raises(ValueError, match="报告时间"):
-        report_service.create_report(ReportCreateRequest(name="报告", confirmed=True, reportTime="bad"))
+        report_service.create_report(ReportCreateRequest(name="报告", confirmed=True, reportTime="bad"), owner_id="owner")
 
 
 def test_confirmed_photo_report_preserves_fields_and_supports_trends(monkeypatch):
     engine = create_engine("sqlite://")
     ReportORM.__table__.create(engine)
-    sessions = sessionmaker(bind=engine)
+    UploadAssetORM.__table__.create(engine)
+    sessions = sessionmaker(bind=engine, expire_on_commit=False)
+    with sessions() as session:
+        session.add(UploadAssetORM(id='test.jpg', owner_id='owner', filename='test.jpg', url='/api/upload/assets/test.jpg', size=4, content_type='image/jpeg'))
+        session.commit()
     records = []
 
-    def save_record(record):
+    def save_record(record, owner_id):
         record.id = "record-test"
+        record.owner_id = owner_id
         records.append(record)
         return record
 
@@ -37,10 +42,10 @@ def test_confirmed_photo_report_preserves_fields_and_supports_trends(monkeypatch
     monkeypatch.setattr(report_service.data_store, "create_record", save_record)
     payload = ReportCreateRequest(
         name="报告", confirmed=True, reportTime="2026-10-29 12:00",
-        images=[{"name": "报告图片", "url": "/uploads/test.jpg"}],
+        images=[{"name": "报告图片", "url": "/api/upload/assets/test.jpg"}],
         ocr={"fields": [{"label": "指标", "value": "1.23", "unit": "mg/L"}]},
     )
-    result = report_service.create_report(payload)
+    result = report_service.create_report(payload, owner_id="owner")
     assert result["recordId"] == "record-test"
     assert records[0].date == "2026-10-29"
     assert records[0].status == "已确认"
@@ -48,7 +53,7 @@ def test_confirmed_photo_report_preserves_fields_and_supports_trends(monkeypatch
     with sessions() as session:
         report = session.scalar(select(ReportORM))
         assert report.record_id == "record-test"
-        assert "/uploads/test.jpg" in report.images
+        assert "/api/upload/assets/test.jpg" in report.images
     engine.dispose()
 
 
@@ -59,8 +64,9 @@ def test_report_attachment_upload_persists_asset(monkeypatch, tmp_path):
     monkeypatch.setattr(upload, "SessionLocal", sessions)
     monkeypatch.setattr(upload.settings, "upload_dir", str(tmp_path))
     file = UploadFile(filename="report.txt", file=BytesIO(b"test report"))
-    result = asyncio.run(upload.upload_report_file(file))
-    assert result["url"].startswith("/uploads/")
+    from app.schemas.models import UserProfile
+    result = asyncio.run(upload.upload_report_file(file, user=UserProfile(id="upload-owner")))
+    assert result["url"].startswith("/api/upload/assets/")
     assert (tmp_path / result["filename"]).read_bytes() == b"test report"
     with sessions() as session:
         asset = session.scalar(select(UploadAssetORM))

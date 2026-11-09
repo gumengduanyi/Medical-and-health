@@ -85,7 +85,7 @@ async def save_image(file: UploadFile) -> dict[str, str | int]:
 
     return {
         "filename": filename,
-        "url": f"/uploads/{filename}",
+        "url": f"/api/upload/assets/{filename}",
         "size": len(content),
         "contentType": detected_content_type,
     }
@@ -111,7 +111,7 @@ async def save_document(file: UploadFile) -> dict[str, str | int]:
     return {
         "filename": filename,
         "name": original_name,
-        "url": f"/uploads/{filename}",
+        "url": f"/api/upload/assets/{filename}",
         "size": len(content),
         "contentType": file.content_type or "application/octet-stream",
     }

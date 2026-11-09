@@ -5,7 +5,7 @@ export const ROUTES = {
   mine: '/pages/mine/mine',
   healthInfo: '/pages-sub/healthInfo/healthInfo',
   ocrScan: '/pages-sub/ocr_scan/ocr_scan',
-  medicineForm: '/pages-sub/medicine_form/medicine_form',
+  medicineOcr: '/pages-sub/ocr_scan/ocr_scan?mode=medicine',
   aiChat: '/pages-sub/ai_chat/ai_chat'
 }
 

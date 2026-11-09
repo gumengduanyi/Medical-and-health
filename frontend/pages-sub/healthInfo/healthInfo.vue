@@ -12,10 +12,12 @@
     </view>
 
     <view class="page-content">
+    <view v-if="loadError" class="state-card"><text>{{ loadError }}</text><button @click="loadProfile">重试</button></view>
+    <view v-else-if="loading" class="state-card">正在加载健康档案…</view>
     <view class="summary-card">
-      <view class="summary-item"><text class="summary-value">22.9</text><text class="summary-label">BMI</text></view>
-      <view class="summary-item"><text class="summary-value">高血压</text><text class="summary-label">重点病史</text></view>
-      <view class="summary-item"><text class="summary-value">无</text><text class="summary-label">药物过敏</text></view>
+      <view class="summary-item"><text class="summary-value">{{ bmi || '—' }}</text><text class="summary-label">BMI</text></view>
+      <view class="summary-item"><text class="summary-value">{{ formData.disease || '未填写' }}</text><text class="summary-label">重点病史</text></view>
+      <view class="summary-item"><text class="summary-value">{{ formData.allergy || '未填写' }}</text><text class="summary-label">药物过敏</text></view>
     </view>
 
     <view class="status-card">
@@ -27,7 +29,7 @@
     <view class="form-card">
       <view class="form-item" v-for="item in fields" :key="item.key">
         <text class="label">{{ item.label }}<text v-if="item.required" class="required">*</text></text>
-        <input class="input" v-model="formData[item.key]" :placeholder="item.placeholder" :disabled="!isEdit" />
+        <input class="input" v-model="formData[item.key]" :type="['age','height','weight'].includes(item.key) ? 'number' : 'text'" :placeholder="item.placeholder" :disabled="!isEdit" />
       </view>
     </view>
     </view>
@@ -35,38 +37,78 @@
 </template>
 
 <script>
+import { safeNavigateBack } from '@/utils/router.js'
+import { getHealthProfile, saveHealthProfile } from '@/services/modules/health.service.js'
+
+function emptyProfile() {
+  return { name: '', sex: '', age: '', height: '', weight: '', allergy: '', disease: '', familyHistory: '' }
+}
+
 export default {
   data() {
     return {
       isEdit: false,
+      loading: false,
+      saving: false,
+      loadError: '',
       fields: [
-        { key: 'name', label: '姓名', placeholder: '请输入姓名', required: true }, { key: 'sex', label: '性别', placeholder: '请输入性别' }, { key: 'age', label: '年龄', placeholder: '请输入年龄', required: true }, { key: 'height', label: '身高(cm)', placeholder: '请输入身高', required: true }, { key: 'weight', label: '体重(kg)', placeholder: '请输入体重', required: true }, { key: 'allergy', label: '药物过敏史', placeholder: '如：青霉素过敏', required: true }, { key: 'disease', label: '既往病史', placeholder: '如：高血压、糖尿病', required: true }, { key: 'familyHistory', label: '家族史', placeholder: '请填写家族史' }, { key: 'geneticHistory', label: '遗传病史', placeholder: '请填写遗传病史' }, { key: 'disableInfo', label: '残疾情况', placeholder: '请填写残疾情况' }
+        { key: 'name', label: '姓名', placeholder: '请输入姓名', required: true }, { key: 'sex', label: '性别', placeholder: '请输入性别' }, { key: 'age', label: '年龄', placeholder: '请输入年龄', required: true }, { key: 'height', label: '身高(cm)', placeholder: '请输入身高', required: true }, { key: 'weight', label: '体重(kg)', placeholder: '请输入体重', required: true }, { key: 'allergy', label: '药物过敏史', placeholder: '如：青霉素过敏', required: true }, { key: 'disease', label: '既往病史', placeholder: '如：高血压、糖尿病', required: true }, { key: 'familyHistory', label: '家族史', placeholder: '请填写家族史' }
       ],
-      formData: { name: '王先生', sex: '男', age: '60', height: '172', weight: '68', allergy: '无', disease: '高血压', familyHistory: '无', geneticHistory: '无', disableInfo: '无' }
+      formData: emptyProfile()
     }
   },
   computed: {
+    bmi() {
+      const height = Number(this.formData.height) / 100
+      const weight = Number(this.formData.weight)
+      if (!height || !weight) return ''
+      return (weight / (height * height)).toFixed(1)
+    },
     completion() {
       const keys = ['name', 'age', 'height', 'weight', 'allergy', 'disease', 'familyHistory']
       const filled = keys.filter((key) => this.formData[key]).length
       return Math.round(filled / keys.length * 100)
     }
   },
+  onShow() { this.loadProfile() },
   methods: {
-    goBack() { uni.navigateBack() },
-    toggleEdit() {
-      if (this.isEdit) {
-        this.saveInfo()
-      } else {
-        this.isEdit = true
+    goBack() { safeNavigateBack('/pages/mine/mine') },
+    async loadProfile() {
+      this.loading = true
+      this.loadError = ''
+      try {
+        const profile = await getHealthProfile()
+        this.formData = { ...emptyProfile(), ...profile, age: profile.age || '', height: profile.height || '', weight: profile.weight || '' }
+      } catch (error) {
+        this.loadError = error?.message || '健康档案加载失败'
+      } finally {
+        this.loading = false
       }
     },
-    saveInfo() {
-      if (!this.formData.name || !this.formData.age) {
-        uni.showToast({ title: '请补全姓名和年龄', icon: 'none' })
+    toggleEdit() {
+      if (this.isEdit) this.saveInfo()
+      else this.isEdit = true
+    },
+    async saveInfo() {
+      if (this.saving) return
+      if (!this.formData.name.trim() || !this.formData.age || !this.formData.height || !this.formData.weight) {
+        uni.showToast({ title: '请填写姓名、年龄、身高和体重', icon: 'none' })
         return
       }
-      uni.showToast({ title: '保存成功', icon: 'success' }); this.isEdit = false
+      this.saving = true
+      try {
+        const profile = await saveHealthProfile({
+          ...this.formData,
+          age: Number(this.formData.age), height: Number(this.formData.height), weight: Number(this.formData.weight)
+        })
+        this.formData = { ...emptyProfile(), ...profile, age: String(profile.age), height: String(profile.height), weight: String(profile.weight) }
+        this.isEdit = false
+        uni.showToast({ title: '健康档案已保存', icon: 'success' })
+      } catch (error) {
+        uni.showToast({ title: error?.message || '保存失败', icon: 'none' })
+      } finally {
+        this.saving = false
+      }
     }
   }
 }

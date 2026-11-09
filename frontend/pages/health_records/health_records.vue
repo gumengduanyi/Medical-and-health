@@ -8,34 +8,49 @@
     </view>
 
     <view class="page-content">
+      <view v-if="loading" class="state-card">正在加载健康记录…</view>
+      <view v-else-if="loadError" class="state-card"><text>{{ loadError }}</text><button @click="loadRecords">重试</button></view>
       <view class="score-banner">
-        <view class="score-ring">
-          <text class="score-value">82</text>
-          <text class="score-unit">分</text>
+        <view class="score-mark" :class="{ unavailable: !healthScore || !healthScore.available }">
+          <text class="score-mark-value">{{ scoreValue }}</text><text v-if="healthScore && healthScore.available">%</text>
         </view>
         <view class="score-info">
-          <text class="score-title">AI 健康评分</text>
-          <text class="score-desc">基于近期报告与日常记录综合评估</text>
+          <text class="score-title">检查指标参考范围内率</text>
+          <text class="score-desc">{{ scoreSummary }}</text>
+          <text class="score-disclaimer">{{ healthScore?.disclaimer || '只反映报告参考范围内率，不代表整体健康状况或医学诊断。' }}</text>
         </view>
       </view>
 
-      <view class="metric-row">
-        <view class="metric-pill warn">
-          <text class="metric-pill-label">血压</text>
-          <text class="metric-pill-value">145/96</text>
-          <text class="metric-pill-unit">mmHg · 偏高</text>
-        </view>
-        <view class="metric-pill">
-          <text class="metric-pill-label">空腹血糖</text>
-          <text class="metric-pill-value">6.8</text>
-          <text class="metric-pill-unit">mmol/L · 临界</text>
-        </view>
-        <view class="metric-pill">
-          <text class="metric-pill-label">BMI</text>
-          <text class="metric-pill-value">22.9</text>
-          <text class="metric-pill-unit">正常范围</text>
+      <view v-if="healthScore && healthScore.items && healthScore.items.length" class="score-evidence">
+        <text class="section-title">评分依据</text>
+        <view v-for="item in healthScore.items" :key="`${item.label}-${item.unit}`" class="score-evidence-row" :class="{ outOfRange: !item.within_range }">
+          <view class="score-evidence-copy">
+            <text class="score-evidence-label">{{ item.label }}</text>
+            <text class="score-evidence-value">{{ item.value }} {{ item.unit }} · {{ item.date }}</text>
+            <text class="score-evidence-reference">报告参考范围：{{ item.reference }}</text>
+          </view>
+          <text class="score-evidence-status">{{ item.within_range ? '范围内' : '超出范围' }}</text>
         </view>
       </view>
+      <view v-if="healthScore && healthScore.unscored_items && healthScore.unscored_items.length" class="score-evidence score-unscored">
+        <text class="section-title">未纳入评分</text>
+        <view v-for="(item, index) in healthScore.unscored_items" :key="`${item.label}-${index}`" class="score-evidence-row">
+          <view class="score-evidence-copy">
+            <text class="score-evidence-label">{{ item.label }}</text>
+            <text class="score-evidence-value">{{ item.date || '日期未填写' }}</text>
+          </view>
+          <text class="score-unscored-reason">{{ item.reason }}</text>
+        </view>
+      </view>
+
+      <view v-if="latestMetrics.length" class="metric-row">
+        <view v-for="item in latestMetrics" :key="item.label + item.unit" class="metric-pill">
+          <text class="metric-pill-label">{{ item.label }}</text>
+          <text class="metric-pill-value">{{ item.value }}</text>
+          <text class="metric-pill-unit">{{ item.unit || '单位未标注' }} · {{ item.date }}</text>
+        </view>
+      </view>
+      <view v-else class="state-card">当前账号暂无可展示的已归档数值指标。</view>
 
       <view class="record-entry" @click="goOcrScan">
         <view class="record-entry-icon"><image src="/static/icons/report.png" mode="aspectFit" /></view>
@@ -46,18 +61,15 @@
         <image class="record-entry-arrow" src="/static/icons/arrow-right.png" mode="aspectFit" />
       </view>
 
-      <view class="section-head trend-head">
-        <text class="section-title">近 7 天血压趋势</text>
-        <text class="section-tag">报告+手动记录</text>
-      </view>
-      <view class="chart-card">
-        <view class="bar-chart">
-          <view class="bar-item" v-for="item in pressureList" :key="item.day">
-            <view class="bar-track"><view class="bar-fill" :style="{ height: item.value + '%' }"></view></view>
-            <text class="bar-label">{{ item.day }}</text>
-          </view>
+      <view v-if="trendResult && trendResult.trends.length" class="trend-card">
+        <view class="section-head trend-head"><text class="section-title">已归档指标趋势</text><text class="section-tag">同一指标与单位</text></view>
+        <view v-for="trend in trendResult.trends" :key="trend.label + trend.unit" class="trend-row">
+          <text class="trend-label">{{ trend.label }} · {{ trend.unit }}</text>
+          <text class="trend-points">{{ trend.points.map(point => `${point.date} ${point.value}`).join('  →  ') }}</text>
+          <text class="trend-note">{{ trend.delta === null ? '数据不足或同日结果待核对' : `变化量 ${trend.delta}；仅展示数值变化，不代表诊断` }}{{ trend.reference_changed ? '；参考范围有变化，请核对' : '' }}</text>
         </view>
       </view>
+      <view v-else class="trend-card"><text class="section-title">指标趋势</text><text class="score-desc">当前没有足够的已确认报告指标用于趋势比较。</text></view>
 
       <view class="archive-links">
         <view class="archive-link" @click="goReportLibrary">
@@ -86,17 +98,51 @@
 <script>
 import FloatingAction from '@/components/FloatingAction/FloatingAction.vue'
 import { smoothNavigateTo } from '@/utils/router.js'
+import { analyzeTrends } from '@/services/modules/workflow.service.js'
+import { getHealthRecords, getHealthScore } from '@/services/modules/health.service.js'
 
 export default {
   components: { FloatingAction },
   data() {
-    return {
-      pressureList: [
-        { day: '一', value: 62 }, { day: '二', value: 68 }, { day: '三', value: 74 }, { day: '四', value: 71 }, { day: '五', value: 82 }, { day: '六', value: 78 }, { day: '日', value: 86 }
-      ],
+    return { records: [], healthScore: null, trendResult: null, loading: false, loadError: '' }
+  },
+  computed: {
+    scoreValue() {
+      return this.healthScore && this.healthScore.available ? this.healthScore.score : '—'
+    },
+    scoreSummary() {
+      if (!this.healthScore) return '评分暂不可用，请稍后重试。'
+      if (!this.healthScore.available) return this.healthScore.latest_count
+        ? `最近 ${this.healthScore.latest_count} 项指标中，没有足够的完整数据可评分；缺失项不会按正常计算。`
+        : '当前暂无已确认的检查指标，录入报告后再计算。'
+      return `${this.healthScore.in_range_count}/${this.healthScore.scored_count} 项在报告参考范围内；另有 ${this.healthScore.unscored_count} 项未纳入。`
+    },
+    latestMetrics() {
+      return (this.trendResult?.trends || []).map(trend => ({
+        label: trend.label, unit: trend.unit, value: trend.points[trend.points.length - 1]?.value || '—',
+        date: trend.points[trend.points.length - 1]?.date || ''
+      })).slice(0, 3)
     }
   },
+  onShow() { this.loadRecords() },
   methods: {
+    async loadRecords() {
+      this.loading = true
+      this.loadError = ''
+      try {
+        const [records, score] = await Promise.all([
+          getHealthRecords(),
+          getHealthScore().catch(() => null)
+        ])
+        this.records = Array.isArray(records) ? records : []
+        this.healthScore = score
+        this.trendResult = await analyzeTrends(this.records)
+      } catch (error) {
+        this.loadError = error?.message || '健康记录加载失败'
+      } finally {
+        this.loading = false
+      }
+    },
     goOcrScan() { smoothNavigateTo('/pages-sub/ocr_scan/ocr_scan') },
     goAiChat() { smoothNavigateTo('/pages-sub/ai_chat/ai_chat') },
     goReportLibrary() { smoothNavigateTo('/pages/report_library/report_library') },
@@ -113,17 +159,25 @@ export default {
 .nav-title { position: absolute; left: 50%; transform: translateX(-50%); font-size: 36rpx; font-weight: 700; color: #17231F; }
 .page-content { padding: 32rpx; padding-top: calc(var(--status-bar-height) + 100rpx + 32rpx); padding-bottom: 170rpx; }
 
-.score-banner { display: flex; align-items: center; gap: 32rpx; padding: 40rpx; border-radius: 24rpx; background: #FFFFFF; border: 1rpx solid #DDE7E1; box-shadow: 0 12rpx 28rpx rgba(31, 72, 55, 0.06); }
-.score-ring { width: 136rpx; height: 136rpx; border-radius: 50%; background: conic-gradient(#0E9F8E 0deg, #0E9F8E 295deg, #DDE7E1 295deg); display: flex; flex-direction: column; align-items: center; justify-content: center; position: relative; flex-shrink: 0; }
-.score-ring::before { content: ''; position: absolute; width: 104rpx; height: 104rpx; border-radius: 50%; background: #FFFFFF; }
-.score-value { position: relative; z-index: 1; font-size: 52rpx; font-weight: 700; color: #17231F; line-height: 1; }
-.score-unit { position: relative; z-index: 1; font-size: 24rpx; color: #71817A; margin-top: 4rpx; }
-.score-info { flex: 1; }
-.score-title { display: block; font-size: 36rpx; font-weight: 700; color: #17231F; }
-.score-desc { display: block; margin-top: 12rpx; font-size: 26rpx; line-height: 1.5; color: #71817A; }
+.score-banner { display: flex; align-items: center; gap: 32rpx; padding: 32rpx; border-radius: 24rpx; background: #FFFFFF; border: 1rpx solid #DDE7E1; box-shadow: 0 12rpx 28rpx rgba(31, 72, 55, 0.06); }
+.score-mark { width: 132rpx; height: 132rpx; border-radius: 50%; background: #E1F3ED; color: #0E8B7D; display: flex; align-items: center; justify-content: center; gap: 4rpx; flex-shrink: 0; font-size: 26rpx; }
+.score-mark.unavailable { background: #F0F4F1; color: #9AA8A1; }
+.score-mark-value { font-size: 42rpx; font-weight: 700; }
+.score-info { flex: 1; min-width: 0; }
+.score-title { display: block; font-size: 32rpx; font-weight: 700; color: #17231F; }
+.score-desc, .score-disclaimer { display: block; margin-top: 12rpx; font-size: 24rpx; line-height: 1.5; color: #71817A; }
+.score-disclaimer { color: #9AA8A1; font-size: 21rpx; }
+.score-evidence { margin-top: 24rpx; padding: 28rpx; border-radius: 22rpx; background: #FFFFFF; border: 1rpx solid #DDE7E1; }
+.score-evidence-row { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; padding: 20rpx 0; border-top: 1rpx solid #E8F1ED; }
+.score-evidence-copy { display: flex; flex-direction: column; gap: 6rpx; min-width: 0; }
+.score-evidence-label { font-size: 26rpx; font-weight: 700; color: #17231F; }
+.score-evidence-value, .score-evidence-reference { font-size: 22rpx; color: #71817A; word-break: break-word; }
+.score-evidence-status { flex-shrink: 0; font-size: 22rpx; color: #0E8B7D; }
+.score-evidence-row.outOfRange .score-evidence-status, .score-unscored-reason { color: #B76B29; }
+.score-unscored-reason { max-width: 45%; font-size: 21rpx; line-height: 1.4; text-align: right; }
 
-.metric-row { display: flex; gap: 16rpx; margin-top: 32rpx; }
-.metric-pill { flex: 1; padding: 28rpx 20rpx; border-radius: 18rpx; background: #FFFFFF; border: 1rpx solid #DDE7E1; display: flex; flex-direction: column; align-items: center; }
+.metric-row { display: flex; flex-wrap: wrap; gap: 16rpx; margin-top: 32rpx; }
+.metric-pill { flex: 1 1 28%; min-width: 190rpx; padding: 28rpx 20rpx; border-radius: 18rpx; background: #FFFFFF; border: 1rpx solid #DDE7E1; display: flex; flex-direction: column; align-items: center; }
 .metric-pill.warn { background: #FFF7ED; border-color: #F3D8B7; }
 .metric-pill-label { font-size: 24rpx; color: #71817A; }
 .metric-pill-value { margin-top: 12rpx; font-size: 40rpx; font-weight: 700; color: #17231F; line-height: 1; }
@@ -138,13 +192,12 @@ export default {
 .section-title { font-size: 32rpx; color: #17231F; font-weight: 700; }
 .section-tag { font-size: 22rpx; color: #0E9F8E; background: #E1F3ED; padding: 8rpx 16rpx; border-radius: 999rpx; }
 
-.chart-card { margin-top: 20rpx; padding: 36rpx; border-radius: 24rpx; background: #FFFFFF; border: 1rpx solid #DDE7E1; box-shadow: 0 10rpx 24rpx rgba(31, 72, 55, 0.05); }
+.trend-card, .state-card { margin-top: 24rpx; padding: 30rpx; border-radius: 22rpx; background: #FFFFFF; border: 1rpx solid #DDE7E1; box-shadow: 0 10rpx 24rpx rgba(31, 72, 55, 0.05); }
+.state-card { color: #71817A; }
+.trend-row { display: flex; flex-direction: column; gap: 10rpx; padding: 20rpx 0; border-top: 1rpx solid #E8F1ED; }
+.trend-points, .trend-note { color: #71817A; font-size: 23rpx; line-height: 1.5; word-break: break-word; }
+.trend-label { font-size: 27rpx; font-weight: 700; color: #17231F; }
 
-.bar-chart { display: flex; justify-content: space-between; align-items: flex-end; height: 300rpx; }
-.bar-item { display: flex; flex-direction: column; align-items: center; gap: 16rpx; }
-.bar-track { width: 40rpx; height: 240rpx; border-radius: 999rpx; background: #E8F1ED; display: flex; align-items: flex-end; overflow: hidden; }
-.bar-fill { width: 100%; border-radius: 999rpx; background: #0E9F8E; transition: height 0.4s ease; }
-.bar-label { font-size: 24rpx; color: #71817A; }
 
 .archive-links { margin-top: 28rpx; }
 .archive-link { display: flex; align-items: center; gap: 20rpx; margin-top: 16rpx; padding: 24rpx; border-radius: 18rpx; background: #FFFFFF; border: 1rpx solid #DDE7E1; box-shadow: 0 8rpx 20rpx rgba(31, 72, 55, 0.04); }

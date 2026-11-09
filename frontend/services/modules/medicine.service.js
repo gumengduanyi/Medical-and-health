@@ -5,6 +5,22 @@ export function getMedicines() {
   return request({ url: API_ENDPOINTS.medicine.list })
 }
 
+export function getMedicine(id) {
+  return request({ url: API_ENDPOINTS.medicine.detail.replace(':id', encodeURIComponent(id)) })
+}
+
+export function createMedicineBatch(id, data) {
+  return request({ url: API_ENDPOINTS.medicine.batches.replace(':id', encodeURIComponent(id)), method: 'POST', data })
+}
+
+export function searchMedicineKnowledge(q) {
+  return request({ url: API_ENDPOINTS.medicine.search, data: { q } })
+}
+
+export function restockMedicine(id, quantity) {
+  return request({ url: API_ENDPOINTS.medicine.restock.replace(':id', encodeURIComponent(id)), method: 'POST', data: { quantity } })
+}
+
 export function createMedicine(data) {
   return request({ url: API_ENDPOINTS.medicine.create, method: 'POST', data })
 }

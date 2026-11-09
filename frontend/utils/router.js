@@ -34,6 +34,13 @@ export function smoothSwitchTab(url) {
   })
 }
 
+export function safeNavigateBack(fallback = '/pages/index/index') {
+  const stack = typeof getCurrentPages === 'function' ? getCurrentPages() : []
+  const fallbackToPage = () => uni.switchTab({ url: fallback, fail: () => uni.reLaunch({ url: fallback }) })
+  if (stack.length > 1) uni.navigateBack({ delta: 1, fail: fallbackToPage })
+  else fallbackToPage()
+}
+
 export function smoothNavigateTo(url) {
   const target = normalizeUrl(url)
   if (TAB_ROUTES.has(target)) {

@@ -5,6 +5,9 @@ WORKDIR /app
 COPY requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
+COPY requirements-leaflet-pdf.txt ./requirements-leaflet-pdf.txt
+RUN pip install --no-cache-dir --no-deps -r requirements-leaflet-pdf.txt
+
 COPY . .
 
 ENV PYTHONUNBUFFERED=1

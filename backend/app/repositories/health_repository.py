@@ -1,7 +1,8 @@
 from datetime import datetime
+from hashlib import sha256
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.db.models import HealthProfileORM, MedicalRecordItemORM, MedicalRecordORM, MedicineORM
@@ -25,12 +26,20 @@ def _profile_to_schema(row: HealthProfileORM) -> HealthProfile:
 def _medicine_to_schema(row: MedicineORM) -> Medicine:
     return Medicine(
         id=row.id,
+        owner_id=row.owner_id,
+        group_id=row.group_id,
+        batch_number=row.batch_number,
+        low_stock_threshold=row.low_stock_threshold,
+        expiry_days=row.expiry_days,
+        version=row.version,
         name=row.name,
         dose=row.dose,
         specification=row.specification,
         manufacturer=row.manufacturer,
         approval_number=row.approval_number,
         stock=row.stock,
+        stock_unit=row.stock_unit,
+        stock_verified=row.stock_verified,
         expire=row.expire,
         risk=row.risk,
         imagePath=row.image_path,
@@ -53,6 +62,7 @@ def _record_item_to_schema(row: MedicalRecordItemORM) -> MedicalRecordItem:
 def _record_to_schema(row: MedicalRecordORM, items: list[MedicalRecordItemORM] | None = None) -> MedicalRecord:
     return MedicalRecord(
         id=row.id,
+        owner_id=row.owner_id,
         title=row.title,
         date=row.date,
         status=row.status,
@@ -62,104 +72,51 @@ def _record_to_schema(row: MedicalRecordORM, items: list[MedicalRecordItemORM] |
 
 
 def seed_defaults(session: Session) -> None:
-    if session.get(HealthProfileORM, "profile_001") is None:
-        session.add(
-            HealthProfileORM(
-                id="profile_001",
-                name="王先生",
-                sex="男",
-                age=60,
-                height=172,
-                weight=68,
-                allergy="无",
-                disease="高血压",
-                family_history="无",
-            )
-        )
-
-    if session.get(MedicineORM, "med_001") is None:
-        session.add_all(
-            [
-                MedicineORM(
-                    id="med_001",
-                    name="阿司匹林肠溶片",
-                    dose="0.1g × 1片｜饭后服用",
-                    stock=15,
-                    expire="2027-12-10",
-                    risk="库存偏低，建议补货",
-                ),
-                MedicineORM(
-                    id="med_002",
-                    name="强力枇杷露",
-                    dose="10ml × 3次｜摇匀后服用",
-                    stock=80,
-                    expire="2026-05-20",
-                    risk="即将过期，优先使用",
-                ),
-            ]
-        )
-
-    if session.get(MedicalRecordORM, "record_001") is None:
-        session.add_all(
-            [
-                MedicalRecordORM(
-                    id="record_001",
-                    title="年度体检报告",
-                    date="2026-04-18",
-                    status="已入库",
-                    content="年度体检报告显示血压 145/96，空腹血糖 6.8，建议关注血压和血糖趋势。",
-                ),
-                MedicalRecordORM(
-                    id="record_002",
-                    title="血常规化验单",
-                    date="2026-03-22",
-                    status="已分析",
-                    content="血常规化验单显示白细胞、血红蛋白等指标正常。",
-                ),
-            ]
-        )
-
-    session.commit()
+    """Keep the legacy initializer hook without inserting fictitious health data."""
+    return None
 
 
 class HealthRepository:
     def __init__(self, session: Session):
         self.session = session
 
-    def get_profile(self) -> HealthProfile:
-        row = self.session.scalar(select(HealthProfileORM).limit(1))
+    @staticmethod
+    def profile_id(owner_id: str) -> str:
+        return f"profile_{sha256(owner_id.encode('utf-8')).hexdigest()[:24]}"
+
+    def get_profile(self, owner_id: str) -> HealthProfile:
+        row = self.session.scalar(select(HealthProfileORM).where(HealthProfileORM.owner_id == owner_id))
+        return _profile_to_schema(row) if row else HealthProfile(id=self.profile_id(owner_id))
+
+    def save_profile(self, payload: HealthProfile, owner_id: str) -> HealthProfile:
+        row = self.session.scalar(select(HealthProfileORM).where(HealthProfileORM.owner_id == owner_id))
         if row is None:
-            payload = HealthProfile()
-            return self.save_profile(payload)
+            row = HealthProfileORM(id=self.profile_id(owner_id), owner_id=owner_id)
+            self.session.add(row)
+        row.name = payload.name.strip()
+        row.sex = payload.sex.strip()
+        row.age = payload.age
+        row.height = payload.height
+        row.weight = payload.weight
+        row.allergy = payload.allergy.strip()
+        row.disease = payload.disease.strip()
+        row.family_history = payload.family_history.strip()
+        self.session.commit()
         return _profile_to_schema(row)
 
-    def save_profile(self, payload: HealthProfile) -> HealthProfile:
-        row = HealthProfileORM(
-            id=payload.id,
-            name=payload.name,
-            sex=payload.sex,
-            age=payload.age,
-            height=payload.height,
-            weight=payload.weight,
-            allergy=payload.allergy,
-            disease=payload.disease,
-            family_history=payload.family_history,
-        )
-        self.session.merge(row)
-        self.session.commit()
-        return payload
-
-    def list_records(self) -> list[dict]:
+    def list_records(self, owner_id: str) -> list[dict]:
         rows = self.session.scalars(
-            select(MedicalRecordORM).order_by(MedicalRecordORM.date.desc(), MedicalRecordORM.id.desc())
+            select(MedicalRecordORM).where(MedicalRecordORM.owner_id == owner_id)
+            .order_by(MedicalRecordORM.date.desc(), MedicalRecordORM.id.desc())
         ).all()
+        record_ids = [row.id for row in rows]
         item_rows = self.session.scalars(
-            select(MedicalRecordItemORM).order_by(
+            select(MedicalRecordItemORM).where(MedicalRecordItemORM.record_id.in_(record_ids)).order_by(
                 MedicalRecordItemORM.record_id.asc(),
                 MedicalRecordItemORM.position.asc(),
                 MedicalRecordItemORM.id.asc(),
             )
-        ).all()
+        ).all() if record_ids else []
         items_by_record: dict[str, list[MedicalRecordItemORM]] = {}
         for item in item_rows:
             items_by_record.setdefault(item.record_id, []).append(item)
@@ -178,12 +135,13 @@ class HealthRepository:
             for row in rows
         ]
 
-    def create_record(self, payload: MedicalRecord) -> MedicalRecord:
+    def create_record(self, payload: MedicalRecord, owner_id: str) -> MedicalRecord:
         record = payload.model_copy(
-            update={"id": payload.id or f"record_{datetime.now().strftime('%Y%m%d%H%M%S%f')}"}
+            update={"id": payload.id or f"record_{datetime.now().strftime('%Y%m%d%H%M%S%f')}", "owner_id": owner_id}
         )
         row = MedicalRecordORM(
             id=record.id,
+            owner_id=record.owner_id,
             title=record.title,
             date=record.date,
             status=record.status,
@@ -225,6 +183,8 @@ class HealthRepository:
             manufacturer=medicine.manufacturer,
             approval_number=medicine.approval_number,
             stock=medicine.stock,
+            stock_unit=medicine.stock_unit,
+            stock_verified=medicine.stock_verified,
             expire=medicine.expire,
             risk=medicine.risk,
             image_path=medicine.image_path,
@@ -244,12 +204,40 @@ class HealthRepository:
         row.manufacturer = payload.manufacturer
         row.approval_number = payload.approval_number
         row.stock = payload.stock
+        row.stock_unit = payload.stock_unit
+        row.stock_verified = payload.stock_verified
         row.expire = payload.expire
         row.risk = payload.risk
         row.image_path = payload.image_path
         row.ocr_output_dir = payload.ocr_output_dir
         self.session.commit()
         return _medicine_to_schema(row)
+
+    def get_medicine(self, medicine_id: str) -> Medicine | None:
+        row = self.session.get(MedicineORM, medicine_id)
+        return _medicine_to_schema(row) if row else None
+
+    def restock_medicine(self, medicine_id: str, quantity: int) -> Medicine | None:
+        result = self.session.execute(
+            update(MedicineORM)
+            .where(
+                MedicineORM.id == medicine_id,
+                MedicineORM.stock_verified.is_(True),
+                func.length(func.trim(MedicineORM.stock_unit)) > 0,
+            )
+            .values(stock=MedicineORM.stock + quantity)
+            .execution_options(synchronize_session=False)
+        )
+        if result.rowcount == 0:
+            row = self.session.get(MedicineORM, medicine_id)
+            if row is None:
+                return None
+            raise ValueError("请先核实库存数量和单位")
+        self.session.flush()
+        self.session.expire_all()
+        medicine = self.get_medicine(medicine_id)
+        self.session.commit()
+        return medicine
 
     def remove_medicine(self, medicine_id: str) -> bool:
         row = self.session.get(MedicineORM, medicine_id)

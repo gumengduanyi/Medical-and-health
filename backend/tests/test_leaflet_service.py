@@ -55,6 +55,20 @@ def test_split_sections_normalizes_target_headings():
     ]
 
 
+def test_split_sections_maps_common_english_leaflet_headings():
+    sections = _split_sections(
+        "What this medicine is used for\nSymptom relief summary\n"
+        "How to take\nFollow the approved label\n"
+        "Do not take\nIf allergic to an ingredient"
+    )
+
+    assert sections == [
+        ("作用功效", "Symptom relief summary"),
+        ("用法用量", "Follow the approved label"),
+        ("禁忌", "If allergic to an ingredient"),
+    ]
+
+
 def test_match_identity_reports_matches_and_mismatches():
     payload = LeafletDiscoverRequest(
         generic_name="阿托伐他汀钙片",
@@ -101,3 +115,86 @@ def test_browser_read_stops_on_verification_without_retry(monkeypatch):
 
     assert result.status == "human_verification_required"
     assert result.http_status == 403
+
+def test_search_filters_untrusted_urls_and_ranks_exact_name(monkeypatch):
+    import io
+    import json
+    from app.services import leaflet_search
+
+    class SearchResponse(io.BytesIO):
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            self.close()
+
+    results = [
+        {'title': '测试药胶囊_百度百科', 'url': 'https://baike.baidu.com/item/test-capsule/1'},
+        {'title': '测试药_百度百科', 'url': 'https://baike.baidu.com/item/test/2'},
+        {'title': '测试药_百度百科', 'url': 'https://baike.baidu.com.evil.test/item/test'},
+        {'title': '测试药_百度百科', 'url': 'http://127.0.0.1/item/test'},
+        {'title': '别的药_百度百科', 'url': 'https://baike.baidu.com/item/other/3'},
+    ]
+    monkeypatch.setattr(leaflet_search._LOCAL_OPENER, 'open', lambda *_args, **_kwargs: SearchResponse(json.dumps({'results': results}).encode()))
+    assert leaflet_search.search_baike_items('测试药') == [
+        ('https://baike.baidu.com/item/test/2', '测试药'),
+        ('https://baike.baidu.com/item/test-capsule/1', '测试药胶囊'),
+    ]
+    assert not leaflet_search.baike_item_url('https://baike.baidu.com@evil.test/item/test')
+    assert not leaflet_search.baike_item_url('https://baike.baidu.com:443/item/test')
+    assert not leaflet_search.baike_item_url('https://baike.baidu.com/item/test?next=evil')
+
+
+def test_discover_returns_no_candidate_when_allowlisted_source_links_are_missing(monkeypatch):
+    from app.services import leaflet_service
+
+    monkeypatch.setattr(leaflet_service, 'search_source_links', lambda *_args: [])
+    monkeypatch.setattr(
+        leaflet_service,
+        '_baike_candidate',
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError('百科回退已关闭')),
+    )
+    response = leaflet_service.discover_leaflet_candidates(
+        LeafletDiscoverRequest(generic_name='测试药'), owner='owner'
+    )
+
+    assert response.candidates == []
+    assert response.source_links == []
+
+
+def test_discover_rejects_redirected_page(monkeypatch):
+    import pytest
+    from app.services import leaflet_service
+    monkeypatch.setattr(leaflet_service._BAIKE_BROWSER, 'read', lambda _: BaikeReadResult('测试药\n作用功效\n文本', 'https://evil.test/page', 'ok', b'html'))
+    with pytest.raises(ValueError, match='非百度百科'):
+        leaflet_service._baike_candidate(LeafletDiscoverRequest(generic_name='测试药'), page_url='https://baike.baidu.com/item/test/1')
+
+
+def test_official_source_links_are_filtered_and_never_importable(monkeypatch):
+    import io
+    import json
+    from app.services import leaflet_search, leaflet_service
+
+    class SearchResponse(io.BytesIO):
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            self.close()
+
+    results = [
+        {'title': 'Panadol 500 mg Soft Capsule', 'url': 'https://www.medicines.org.uk/emc/product/100367/pil'},
+        {'title': 'Panadol 500mg Tablets', 'url': 'https://www.panadol.com/en-ie/adult-products/panadol-500-mg-film-coated-tablets/'},
+        {'title': 'Panadol 500mg', 'url': 'https://www.panadol.com.evil.test/panadol-500mg'},
+        {'title': 'Panadol Migraine', 'url': 'https://www.panadol.com/en-ie/panadol-migraine/'},
+    ]
+    monkeypatch.setattr(leaflet_search._LOCAL_OPENER, 'open', lambda *_a, **_k: SearchResponse(json.dumps({'results': results}).encode()))
+    links = leaflet_search.search_source_links('Panadol', '500mg')
+    assert len(links) == 2
+    assert all('migraine' not in url.lower() and 'evil.test' not in url for url, _ in links)
+    monkeypatch.setattr(
+        leaflet_service,
+        '_baike_candidate',
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError('百科回退已关闭')),
+    )
+    response = leaflet_service.discover_leaflet_candidates(LeafletDiscoverRequest(generic_name='Panadol', specification='500mg'))
+    assert len(response.source_links) == 2
+    assert response.candidates == []

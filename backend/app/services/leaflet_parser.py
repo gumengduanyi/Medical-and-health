@@ -4,6 +4,21 @@ import re
 TARGET_LEAFLET_SECTIONS = ("作用功效", "用法用量", "禁忌")
 LEAFLET_SECTION_BOUNDARIES = (
     "药品名称",
+    "indications",
+    "therapeutic indications",
+    "what this medicine is used for",
+    "what it is used for",
+    "uses",
+    "dosage",
+    "dosage and administration",
+    "how to take",
+    "how to use",
+    "directions",
+    "contraindications",
+    "do not take",
+    "do not use",
+    "who should not take",
+    "when not to use",
     "成份",
     "成分",
     "性状",
@@ -33,7 +48,25 @@ LEAFLET_SECTION_BOUNDARIES = (
     "生产企业",
     "药性分析",
 )
+HEADING_START = "[[LEAFLET_HEADING]]"
+HEADING_END = "[[/LEAFLET_HEADING]]"
+
 SECTION_ALIASES = {
+    "indications": "作用功效",
+    "therapeutic indications": "作用功效",
+    "what this medicine is used for": "作用功效",
+    "what it is used for": "作用功效",
+    "uses": "作用功效",
+    "dosage": "用法用量",
+    "dosage and administration": "用法用量",
+    "how to take": "用法用量",
+    "how to use": "用法用量",
+    "directions": "用法用量",
+    "contraindications": "禁忌",
+    "do not take": "禁忌",
+    "do not use": "禁忌",
+    "who should not take": "禁忌",
+    "when not to use": "禁忌",
     "作用功效": "作用功效",
     "作用与功效": "作用功效",
     "功效": "作用功效",
@@ -61,7 +94,8 @@ def _normalise_text(text: str) -> str:
 def _split_sections(text: str) -> list[tuple[str, str]]:
     section_names = (*LEAFLET_SECTION_BOUNDARIES, *SECTION_ALIASES.keys())
     pattern = re.compile(
-        rf"^\s*(?:[一二三四五六七八九十]+[、.．]\s*)?(?P<section>{'|'.join(map(re.escape, section_names))})\s*(?:[:：]\s*(?P<inline>.*))?$"
+        rf"^\s*(?:[一二三四五六七八九十]+[、.．]\s*)?(?P<section>{'|'.join(map(re.escape, sorted(section_names, key=len, reverse=True)))})\s*(?:[:：]\s*(?P<inline>.*))?$",
+        flags=re.IGNORECASE,
     )
     sections: list[tuple[str, str]] = []
     current_name: str | None = None
@@ -75,13 +109,28 @@ def _split_sections(text: str) -> list[tuple[str, str]]:
             sections.append((current_name, content))
 
     for line in text.splitlines():
-        match = pattern.match(line)
-        if match:
+        explicit_heading = line.startswith(HEADING_START) and line.endswith(HEADING_END)
+        heading_text = line[len(HEADING_START):-len(HEADING_END)].strip() if explicit_heading else line
+        numbered_heading = bool(re.match(r"^\s*\d{1,2}[.)]\s+", heading_text))
+        match = pattern.match(heading_text)
+        section_name = match.group("section") if match else ""
+        inline = match.group("inline") if match else None
+
+        if match is None and (explicit_heading or numbered_heading):
+            stripped = re.sub(r"^\s*\d{1,2}[.)]\s+", "", heading_text).strip()
+            for alias in sorted(SECTION_ALIASES, key=len, reverse=True):
+                if not re.match(rf"^{re.escape(alias)}(?:\s|[:：]|$)", stripped, flags=re.IGNORECASE):
+                    continue
+                section_name = alias
+                inline = None
+                break
+
+        if section_name:
             flush()
-            current_name = SECTION_ALIASES.get(match.group("section"), match.group("section"))
-            current_lines = [match.group("inline")] if match.group("inline") else []
+            current_name = SECTION_ALIASES.get(section_name.casefold(), SECTION_ALIASES.get(section_name, section_name))
+            current_lines = [inline] if inline else []
         elif current_name is not None:
-            current_lines.append(line)
+            current_lines.append(heading_text)
 
     flush()
     if not sections:
@@ -92,7 +141,7 @@ def _split_sections(text: str) -> list[tuple[str, str]]:
 def _filter_target_sections(sections: list[tuple[str, str]]) -> list[tuple[str, str]]:
     selected: list[tuple[str, str]] = []
     for section_name, content in sections:
-        canonical_name = SECTION_ALIASES.get(section_name, section_name)
+        canonical_name = SECTION_ALIASES.get(section_name.casefold(), SECTION_ALIASES.get(section_name, section_name))
         if canonical_name in TARGET_LEAFLET_SECTIONS:
             selected.append((canonical_name, content))
     return selected

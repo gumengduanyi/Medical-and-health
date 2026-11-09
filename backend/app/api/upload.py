@@ -1,35 +1,47 @@
-from fastapi import APIRouter, File, UploadFile
-from fastapi.responses import HTMLResponse
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from sqlalchemy import select
 
 from app.core.config import settings
 from app.db.models import UploadAssetORM
 from app.db.session import SessionLocal
+from app.schemas.models import UserProfile
+from app.services.auth_service import get_current_user
 from app.services.upload_service import save_document, save_image
 
 router = APIRouter(prefix="/upload", tags=["upload"])
-page_router = APIRouter(tags=["upload"])
 
-UPLOAD_PAGE_HTML = """<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>健康助手 - 拍照上传</title><style>
-body{margin:0;background:#f8fafc;color:#1e293b;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}.page{max-width:480px;margin:0 auto;padding:32px 20px}.title{font-size:24px;font-weight:700}.desc{margin:8px 0 28px;color:#64748b;font-size:14px;line-height:1.6}.actions{display:grid;grid-template-columns:1fr 1fr;gap:12px}button{height:52px;border:0;border-radius:6px;background:#0f766e;color:#fff;font-size:16px;font-weight:600}button.secondary{background:#2563eb}input{display:none}img{display:none;width:100%;margin-top:24px;border-radius:6px}.status{min-height:22px;margin-top:16px;text-align:center;font-size:14px}.success{color:#047857}.error{color:#b91c1c}a{display:none;margin-top:12px;color:#2563eb;text-align:center;font-size:14px}
-</style></head><body><main class="page"><h1 class="title">拍照上传</h1><p class="desc">拍摄或选择健康报告、药盒等图片后上传。</p><div class="actions"><button id="camera">拍照</button><button class="secondary" id="album">从相册选择</button></div><input id="cameraFile" type="file" accept="image/*" capture="environment"><input id="albumFile" type="file" accept="image/*"><img id="preview" alt="图片预览"><div id="status" class="status"></div><a id="link" target="_blank">查看已上传图片</a></main><script>
-const uploadUrl="{api_prefix}/upload/photo",status=document.getElementById("status"),preview=document.getElementById("preview"),link=document.getElementById("link");function upload(file){if(!file)return;preview.src=URL.createObjectURL(file);preview.style.display="block";link.style.display="none";status.className="status";status.textContent="正在上传...";const data=new FormData();data.append("file",file);fetch(uploadUrl,{method:"POST",body:data}).then(async response=>{const body=await response.json();if(!response.ok)throw new Error(body.detail||"上传失败");return body}).then(body=>{status.className="status success";status.textContent="上传成功";link.href=body.url;link.style.display="block"}).catch(error=>{status.className="status error";status.textContent=error.message})}document.getElementById("camera").onclick=()=>document.getElementById("cameraFile").click();document.getElementById("album").onclick=()=>document.getElementById("albumFile").click();document.getElementById("cameraFile").onchange=e=>upload(e.target.files[0]);document.getElementById("albumFile").onchange=e=>upload(e.target.files[0]);
-</script></body></html>"""
-
-
-@page_router.get("/upload/camera", response_class=HTMLResponse)
-def camera_page():
-    return HTMLResponse(UPLOAD_PAGE_HTML.replace("{api_prefix}", settings.api_prefix))
+@router.get("/assets/{filename}")
+def download_asset(filename: str, user: UserProfile = Depends(get_current_user)):
+    safe_name = Path(filename).name
+    if safe_name != filename:
+        raise HTTPException(status_code=404, detail="文件不存在")
+    with SessionLocal() as session:
+        asset = session.scalar(select(UploadAssetORM).where(
+            UploadAssetORM.filename == safe_name,
+            UploadAssetORM.owner_id == user.id,
+        ))
+    if asset is None:
+        raise HTTPException(status_code=404, detail="文件不存在")
+    root = Path(settings.upload_dir).resolve()
+    path = (root / safe_name).resolve()
+    if path.parent != root or not path.is_file():
+        raise HTTPException(status_code=404, detail="文件不存在")
+    inline = asset.content_type.startswith("image/")
+    return FileResponse(path, media_type=asset.content_type,
+                        filename=asset.filename, content_disposition_type="inline" if inline else "attachment")
 
 
 @router.post("/photo")
-async def upload_photo(file: UploadFile = File(...)):
+async def upload_photo(file: UploadFile = File(...), user: UserProfile = Depends(get_current_user)):
     info = await save_image(file)
     with SessionLocal() as session:
         session.add(
             UploadAssetORM(
                 id=info["filename"],
+                owner_id=user.id,
                 filename=info["filename"],
                 url=info["url"],
                 size=info["size"],
@@ -41,12 +53,13 @@ async def upload_photo(file: UploadFile = File(...)):
 
 
 @router.post("/file")
-async def upload_report_file(file: UploadFile = File(...)):
+async def upload_report_file(file: UploadFile = File(...), user: UserProfile = Depends(get_current_user)):
     info = await save_document(file)
     with SessionLocal() as session:
         session.add(
             UploadAssetORM(
                 id=info["filename"],
+                owner_id=user.id,
                 filename=info["filename"],
                 url=info["url"],
                 size=info["size"],

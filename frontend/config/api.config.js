@@ -3,8 +3,10 @@ export const ENV = {
   PROD: 'production'
 }
 
+export const IS_DEVELOPMENT = process.env.NODE_ENV === 'development'
+
 export const API_CONFIG = {
-  baseURL: 'http://172.20.10.2:8000/api',
+  baseURL: IS_DEVELOPMENT ? 'http://127.0.0.1:18000/api' : 'http://172.20.10.2:8000/api',
   timeout: 15000,
   aiTimeout: 180000,
   uploadTimeout: 600000
@@ -22,15 +24,32 @@ export const API_ENDPOINTS = {
     file: '/upload/file'
   },
   report: {
-    create: '/reports'
+    list: '/reports',
+    detail: '/reports/:id',
+    export: '/reports/:id/export',
+    create: '/reports',
+    update: '/reports/:id',
+    remove: '/reports/:id'
+  },
+  visit: {
+    list: '/visits',
+    detail: '/visits/:id',
+    create: '/visits',
+    update: '/visits/:id',
+    remove: '/visits/:id'
   },
   health: {
     profile: '/health/profile',
     records: '/health/records',
-    metrics: '/health/metrics'
+    metrics: '/health/metrics',
+    score: '/health/score'
   },
   medicine: {
     list: '/medicines',
+    search: '/medicines/search',
+    detail: '/medicines/:id',
+    batches: '/medicines/:id/batches',
+    restock: '/medicines/:id/restock',
     create: '/medicines',
     update: '/medicines/:id',
     remove: '/medicines/:id'
@@ -46,6 +65,7 @@ export const API_ENDPOINTS = {
   },
   leaflet: {
     discover: '/leaflets/auto-discover',
+    drafts: '/leaflets/drafts',
     importBaike: '/leaflets/import-baike',
     list: '/leaflets',
     approve: '/leaflets/:id/approve'

@@ -72,7 +72,22 @@ def login_with_wechat(payload: AuthLoginRequest) -> AuthLoginResponse:
     if not code:
         raise HTTPException(status_code=400, detail="缺少微信登录 code")
 
-    openid = f"local_{hashlib.sha256(code.encode('utf-8')).hexdigest()[:24]}"
+    if settings.wechat_app_id and settings.wechat_app_secret:
+        from app.services.notification_service import is_real_openid, wechat_json
+        try:
+            result = wechat_json("sns/jscode2session", {
+                "appid": settings.wechat_app_id, "secret": settings.wechat_app_secret,
+                "js_code": code, "grant_type": "authorization_code",
+            })
+        except (OSError, ValueError) as exc:
+            raise HTTPException(status_code=502, detail="微信登录服务暂不可用") from exc
+        openid = result.get("openid", "")
+        if result.get("errcode") or not is_real_openid(openid):
+            raise HTTPException(status_code=401, detail="微信登录凭证无效")
+    elif settings.app_env == "development" and not settings.wechat_app_id and not settings.wechat_app_secret:
+        openid = f"local_{hashlib.sha256(code.encode('utf-8')).hexdigest()[:24]}"
+    else:
+        raise HTTPException(status_code=503, detail="微信登录尚未配置")
     user_id = f"user_{hashlib.sha256(openid.encode('utf-8')).hexdigest()[:24]}"
     nickname = payload.nickname or "微信用户"
     avatar_url = payload.avatar_url or ""

@@ -1,3 +1,5 @@
+name: health-assistant
+
 services:
   mysql:
     image: mysql:8.4
@@ -47,15 +49,30 @@ services:
       retries: 5
 
   backend:
+    platform: linux/amd64
     build:
       context: ./backend
       dockerfile: Dockerfile
     container_name: health-assistant-backend
+    restart: unless-stopped
     environment:
-      APP_ENV: development
+      APP_ENV: ${APP_ENV:-production}
+      AUTH_TOKEN_SECRET: ${AUTH_TOKEN_SECRET:-dev-health-assistant-change-me}
+      WECHAT_APP_ID: ${WECHAT_APP_ID:-}
+      WECHAT_APP_SECRET: ${WECHAT_APP_SECRET:-}
+      NOTIFICATIONS_ENABLED: ${NOTIFICATIONS_ENABLED:-false}
+      NOTIFICATION_TEMPLATES: '${NOTIFICATION_TEMPLATES:-}'
+      NOTIFICATION_FIELD_MAPPING: '${NOTIFICATION_FIELD_MAPPING:-}'
+      NOTIFICATION_PAGE: ${NOTIFICATION_PAGE:-pages-sub/medicine_manage/medicine_manage}
+      NOTIFICATION_POLL_SECONDS: ${NOTIFICATION_POLL_SECONDS:-30}
+      NOTIFICATION_HTTP_TIMEOUT_SECONDS: ${NOTIFICATION_HTTP_TIMEOUT_SECONDS:-10}
+      NOTIFICATION_MAX_ATTEMPTS: ${NOTIFICATION_MAX_ATTEMPTS:-3}
+      TZ: ${TZ:-Asia/Shanghai}
       HOST: 0.0.0.0
       PORT: 8000
       CORS_ORIGINS: "*"
+      DATABASE_STARTUP_RETRIES: ${DATABASE_STARTUP_RETRIES:-10}
+      DATABASE_STARTUP_RETRY_SECONDS: ${DATABASE_STARTUP_RETRY_SECONDS:-1}
       DATABASE_URL: mysql+pymysql://health_user:health_password@mysql:3306/health_assistant
       VECTOR_DB_URL: http://qdrant:6333
       VECTOR_COLLECTION: health_documents_bge_m3
@@ -66,7 +83,18 @@ services:
       WEB_SEARCH_ENABLED: "true"
       WEB_SEARCH_URL: http://searxng:8080/search
       UPLOAD_DIR: /app/uploads
+      OCR_PYTHON: /usr/bin/python
       OCR_OUTPUT_DIR: /app/uploads/ocr
+      OCR_TIMEOUT_SECONDS: ${OCR_TIMEOUT_SECONDS:-600}
+      OCR_MEDICINE_TIMEOUT_SECONDS: ${OCR_MEDICINE_TIMEOUT_SECONDS:-300}
+      OCR_MAX_SIDE: ${OCR_MAX_SIDE:-2400}
+      OCR_MAX_IMAGE_PIXELS: ${OCR_MAX_IMAGE_PIXELS:-40000000}
+      OCR_MAX_PENDING_JOBS: ${OCR_MAX_PENDING_JOBS:-2}
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      FLAGS_use_mkldnn: "0"
+      FLAGS_allocator_strategy: auto_growth
       LEAFLET_OUTPUT_DIR: /app/uploads/leaflets
       LEAFLET_BROWSER_USER_DATA_DIR: /app/runtime/leaflet-browser
     ports:
@@ -74,6 +102,7 @@ services:
     volumes:
       - ./backend/uploads:/app/uploads
       - ./backend/runtime:/app/runtime
+      - paddlex_data:/root/.paddlex
     depends_on:
       mysql:
         condition: service_healthy
@@ -87,6 +116,39 @@ services:
       timeout: 5s
       retries: 10
 
+  notification-worker:
+    platform: linux/amd64
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: health-assistant-notification-worker
+    command: ["python", "-m", "app.notification_worker"]
+    restart: unless-stopped
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+      DATABASE_STARTUP_RETRIES: ${DATABASE_STARTUP_RETRIES:-10}
+      DATABASE_STARTUP_RETRY_SECONDS: ${DATABASE_STARTUP_RETRY_SECONDS:-1}
+      DATABASE_URL: mysql+pymysql://health_user:health_password@mysql:3306/health_assistant
+      WECHAT_APP_ID: ${WECHAT_APP_ID:-}
+      WECHAT_APP_SECRET: ${WECHAT_APP_SECRET:-}
+      NOTIFICATIONS_ENABLED: ${NOTIFICATIONS_ENABLED:-false}
+      NOTIFICATION_TEMPLATES: '${NOTIFICATION_TEMPLATES:-}'
+      NOTIFICATION_FIELD_MAPPING: '${NOTIFICATION_FIELD_MAPPING:-}'
+      NOTIFICATION_PAGE: ${NOTIFICATION_PAGE:-pages-sub/medicine_manage/medicine_manage}
+      NOTIFICATION_POLL_SECONDS: ${NOTIFICATION_POLL_SECONDS:-30}
+      NOTIFICATION_HTTP_TIMEOUT_SECONDS: ${NOTIFICATION_HTTP_TIMEOUT_SECONDS:-10}
+      NOTIFICATION_MAX_ATTEMPTS: ${NOTIFICATION_MAX_ATTEMPTS:-3}
+      TZ: ${TZ:-Asia/Shanghai}
+    depends_on:
+      mysql:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    healthcheck:
+      disable: true
+
 volumes:
   mysql_data:
   qdrant_data:
+  paddlex_data:
+    name: health-assistant_paddlex_data

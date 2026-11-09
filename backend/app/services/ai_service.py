@@ -2,13 +2,23 @@ from app.schemas.models import ChatResponse
 from app.services.rag_service import generate_health_reply as rag_generate_health_reply
 
 
-def generate_health_reply(message: str, context: dict | None = None) -> ChatResponse:
-    return rag_generate_health_reply(message, context=context)
+def generate_health_reply(
+    message: str,
+    context: dict | None = None,
+    owner_id: str | None = None,
+    history: list[dict[str, str]] | None = None,
+) -> ChatResponse:
+    return rag_generate_health_reply(message, context=context, owner_id=owner_id, history=history)
 
 
-def get_daily_advice() -> list[str]:
-    return [
-        "血压连续偏高，建议低盐饮食并规律监测。",
-        "阿司匹林库存偏低，建议 3 天内补货。",
-        "完善过敏史后，AI 用药建议会更准确。",
-    ]
+def get_daily_advice(owner_id: str) -> list[str]:
+    from app.services import data_store
+
+    profile = data_store.get_profile(owner_id)
+    records = data_store.list_records(owner_id)
+    reminders = []
+    if not profile.name or not profile.allergy:
+        reminders.append("健康档案尚未完整，可补充姓名和过敏史。")
+    if not records:
+        reminders.append("当前账号还没有已归档的健康记录；如有需要，可录入报告。")
+    return reminders

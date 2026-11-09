@@ -10,7 +10,7 @@
     </view>
 
     <view class="page-content">
-      <text class="page-desc">拍摄或选择健康报告、药盒等图片后上传，上传后可在电脑端继续识别。</text>
+      <text class="page-desc">拍摄或选择健康资料图片，上传后可在当前账号下预览。需要结构化识别时，请从报告库或药箱入口录入。</text>
 
       <view class="upload-section">
         <view class="upload-button" @click="openPicker">
@@ -36,7 +36,8 @@
 
 <script>
 import { API_CONFIG } from '@/config/api.config.js'
-import { uploadPhoto } from '@/services/modules/upload.service.js'
+import { downloadUploadedFile, uploadPhoto } from '@/services/modules/upload.service.js'
+import { safeNavigateBack } from '@/utils/router.js'
 
 const SCOPE_TIPS = {
   'scope.camera': '拍照需要使用摄像头'
@@ -54,7 +55,7 @@ export default {
     }
   },
   methods: {
-    goBack() { uni.navigateBack() },
+    goBack() { safeNavigateBack('/pages/index/index') },
     openPicker() {
       if (this.uploading) return
       uni.showActionSheet({
@@ -151,9 +152,14 @@ export default {
       if (/^https?:\/\//.test(url)) return url
       return `${API_CONFIG.baseURL.replace(/\/api$/, '')}${url}`
     },
-    previewUploaded() {
+    async previewUploaded() {
       if (!this.uploadedUrl) return
-      uni.previewImage({ urls: [this.uploadedUrl] })
+      try {
+        const localPath = await downloadUploadedFile(this.uploadedUrl)
+        uni.previewImage({ urls: [localPath] })
+      } catch (error) {
+        uni.showToast({ title: error?.message || '图片读取失败', icon: 'none' })
+      }
     }
   }
 }

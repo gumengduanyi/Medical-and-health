@@ -9,7 +9,7 @@
       </view>
     </view>
 
-    <view class="page-content" :class="{ 'with-action-bar': !isMedicineMode || scanResult }">
+    <view class="page-content with-action-bar">
       <!-- 档案智能录入 -->
       <template v-if="!isMedicineMode">
         <text class="page-desc">填写报告信息并上传图片，识别后核对再入库。</text>
@@ -111,21 +111,45 @@
       <template v-else>
         <text class="page-desc">{{ pageDesc }}</text>
 
-        <view class="scan-card">
-          <view class="scan-frame">
-            <view class="corner top-left"></view><view class="corner top-right"></view>
-            <view class="corner bottom-left"></view><view class="corner bottom-right"></view>
-            <image class="scan-image" src="/static/icons/pill.png" mode="aspectFit" />
+        <view class="form-card">
+          <view class="section-head">
+            <text class="section-title">药品图片</text>
+            <text class="section-tip">支持拍照或从相册选择</text>
           </view>
-          <text class="scan-title">{{ scanTitle }}</text>
-          <text class="scan-desc">{{ scanDesc }}</text>
-          <view class="scan-actions">
-            <view class="scan-btn primary" @click="chooseAndScan('medicine', '药品信息')">拍摄药盒或说明书</view>
+          <view class="pick-grid">
+            <view class="pick-block" hover-class="pick-block-hover" @click="chooseAndScan('medicine', '药品信息', ['camera'])">
+              <view class="anim-icon cam">
+                <view class="cam-body">
+                  <view class="cam-top"></view>
+                  <view class="cam-lens"></view>
+                  <view class="cam-flash"></view>
+                </view>
+              </view>
+              <text class="pick-label">拍摄药盒</text>
+            </view>
+            <view class="pick-block" hover-class="pick-block-hover" @click="chooseAndScan('medicine', '药品信息', ['album'])">
+              <view class="anim-icon photo">
+                <view class="photo-frame">
+                  <view class="photo-sun"></view>
+                  <view class="photo-hill"></view>
+                  <view class="photo-hill second"></view>
+                </view>
+              </view>
+              <text class="pick-label">上传图片</text>
+            </view>
+          </view>
+          <text class="medicine-scan-hint">{{ scanDesc }}</text>
+          <text v-if="scanMessage" class="medicine-scan-hint">{{ scanMessage }}</text>
+          <view v-if="scanImagePath" class="image-grid">
+            <view class="image-item">
+              <image class="image-thumb" :src="scanImagePath" mode="aspectFill" @click="previewScanImage" />
+              <view class="image-remove" @click="clearMedicineScan">×</view>
+            </view>
           </view>
         </view>
       </template>
 
-      <view class="result-card" v-if="scanResult">
+      <view class="result-card" v-if="scanResult && !isMedicineMode">
         <view class="section-head">
           <text class="section-title">识别预览</text>
           <text class="confidence">置信度 {{ confidence }}%</text>
@@ -135,62 +159,82 @@
           <text class="result-meta-value">{{ sourceLabel }}</text>
         </view>
         <scroll-view class="table-scroll" scroll-x="true" show-scrollbar="false">
-          <view class="ocr-table" :class="{ medicine: isMedicineMode }">
-            <view v-if="!isMedicineMode" class="table-row table-head">
+          <view class="ocr-table">
+            <view class="table-row table-head">
               <text class="table-cell name">指标名称</text>
               <text class="table-cell value">检测值</text>
               <text class="table-cell unit">单位</text>
               <text class="table-cell reference">参考范围</text>
               <text class="table-cell status">状态</text>
             </view>
-            <view v-else class="table-row table-head medicine-table-head">
-              <text class="table-cell medicine-name">信息项</text>
-              <text class="table-cell medicine-value">识别结果</text>
-              <text class="table-cell medicine-status">状态</text>
-            </view>
-            <view v-if="!isMedicineMode" class="table-row" :class="{ warning: item.status === 'warning' }" v-for="(item, index) in scanResult" :key="item.label + index">
+            <view class="table-row" :class="{ warning: item.status === 'warning' }" v-for="(item, index) in scanResult" :key="item.label + index">
               <text class="table-cell name">{{ item.label }}</text>
               <input class="table-cell value" v-model="item.value" />
               <input class="table-cell unit" v-model="item.unit" />
               <text class="table-cell reference">{{ item.reference || '-' }}</text>
               <text class="table-cell status" :class="item.status">{{ item.status === 'warning' ? '需关注' : item.status === 'pending' ? '待确认' : '正常' }}</text>
             </view>
-            <view v-else class="table-row medicine-table-row" v-for="(item, index) in scanResult" :key="item.label + index">
-              <text class="table-cell medicine-name">{{ item.label }}</text>
-              <input class="table-cell medicine-value" v-model="item.value" />
-              <text class="table-cell medicine-status" :class="item.status">{{ item.status === 'pending' ? '待确认' : '已识别' }}</text>
-            </view>
           </view>
         </scroll-view>
-        <view class="notice-box">{{ noticeText }}</view>
+        <view class="notice-box">请重点核对异常指标、日期和医院名称。确认后会同步到健康档案。</view>
       </view>
 
-      <view v-if="isMedicineMode && leafletCandidate" class="leaflet-card">
-        <view class="section-head">
-          <text class="section-title">百度百科智能体结果</text>
-          <text class="confidence" :class="{ blocked: leafletCandidate.status !== 'candidate' }">
-            {{ leafletCandidate.status === 'candidate' ? `置信度 ${Math.round((leafletCandidate.confidence || 0) * 100)}%` : '需人工处理' }}
-          </text>
+      <template v-if="isMedicineMode">
+        <view v-if="loading || loadError" class="form-card load-card">
+          <text>{{ loadError || '正在加载药品…' }}</text>
+          <button v-if="loadError" @click="loadMedicine">重试</button>
         </view>
-        <text class="leaflet-source">来源：百度百科浏览器可见页面</text>
-        <view v-for="name in leafletSectionNames" :key="name" class="leaflet-section">
-          <text class="leaflet-section-title">{{ name }}</text>
-          <text class="leaflet-section-content">{{ leafletCandidate.sections && leafletCandidate.sections[name] ? leafletCandidate.sections[name] : '未找到该章节' }}</text>
+        <view v-else class="form-card">
+          <text class="section-title">{{ batchOf ? '新建批次信息' : medicineId ? '药品信息' : '基础信息' }}</text>
+          <text v-if="batchOf" class="form-hint">新批次不会覆盖当前批次；请填写对应有效期和库存。</text>
+          <view class="medicine-form-item"><text class="medicine-form-label">药品名称</text><input v-model="medicine.name" placeholder="如：阿司匹林肠溶片" /></view>
+          <view class="medicine-form-item"><text class="medicine-form-label">个人用药用法（按医嘱）</text><input v-model="medicine.dose" placeholder="如：0.1g × 1片，饭后" /></view>
+          <view class="medicine-form-item"><text class="medicine-form-label">库存数量和单位（非百分比）</text><view class="stock-input-row"><input v-model="medicine.stock" type="number" placeholder="实际数量，如：20" /><picker class="stock-unit-picker" :range="stockUnitOptions" @change="selectStockUnit"><view :class="{ 'stock-unit-placeholder': !medicine.stock_unit }">{{ medicine.stock_unit || '选择单位' }} <text class="stock-unit-arrow">▾</text></view></picker></view></view>
+          <view class="medicine-form-item"><text class="medicine-form-label">规格</text><input v-model="medicine.specification" placeholder="按包装填写" /></view>
+          <view class="medicine-form-item"><text class="medicine-form-label">生产厂家</text><input v-model="medicine.manufacturer" placeholder="按包装填写" /></view>
+          <view class="medicine-form-item"><text class="medicine-form-label">低库存阈值（当前库存单位）</text><input v-model="medicine.low_stock_threshold" type="number" /></view>
+          <view class="medicine-form-item"><text class="medicine-form-label">提前多少天提醒临期</text><input v-model="medicine.expiry_days" type="number" /></view>
+          <view class="medicine-form-item"><text class="medicine-form-label">有效期</text><input v-model="medicine.expire" placeholder="如：2027-12-10" /></view>
         </view>
-        <view class="notice-box leaflet-notice">{{ leafletCandidate.reason }}</view>
-        <view v-if="leafletCandidate.status === 'candidate'" class="leaflet-import-action" @click="importLeaflet">
-          {{ isImportingLeaflet ? '导入中...' : '单独导入说明书' }}
+
+        <view class="form-card leaflet-card">
+          <text class="section-title">说明书资料（可选）</text>
+          <text class="form-hint">可查找候选资料或手动填写。编辑内容会保存为待审核草稿；说明书用法用量不等于个人医嘱。</text>
+          <button class="leaflet-lookup" :disabled="leafletLoading || !medicine.name.trim()" @click="findLeaflet">{{ leafletLoading ? '查找中…' : '按药品名称查找说明书' }}</button>
+          <view v-if="availableLeafletCandidates.length" class="leaflet-options">
+            <text class="form-hint">请选择并核对候选词条；百科内容不是正式说明书。</text>
+            <view v-for="(candidate, index) in availableLeafletCandidates" :key="candidate.source_url + index" class="leaflet-option" :class="{ selected: leafletCandidateIndex === index }" @click="selectLeafletCandidate(index)">
+              <text>{{ candidate.title || '未知词条' }} · {{ candidate.status === 'candidate' ? '待审核候选' : candidate.status === 'identity_unverified' ? '身份待核对' : '不可读取' }}</text>
+              <text class="form-hint">{{ candidate.reason }}</text>
+              <text selectable class="form-hint">{{ candidate.source_url }}</text>
+            </view>
+          </view>
+          <view v-if="leafletSourceLinks.length" class="leaflet-options">
+            <text class="form-hint">以下为可能相关的企业或监管来源，请打开核对具体剂型和规格；不会自动导入内容。</text>
+            <view v-for="link in leafletSourceLinks" :key="link.url" class="leaflet-option" @click="openLeafletSource(link.url)">
+              <text>{{ link.title }}</text>
+              <text selectable class="form-hint">{{ link.url }}</text>
+            </view>
+          </view>
+          <view v-if="leafletCandidate && leafletCandidate.status === 'candidate'" class="leaflet-source">
+            <text>{{ leafletStatusLabel }}</text>
+            <text>{{ leafletCandidate.reason }}</text>
+            <text selectable>来源：{{ leafletCandidate.source_url || '用户填写' }}</text>
+          </view>
+          <view v-for="sectionName in leafletSectionNames" :key="sectionName" class="medicine-form-item leaflet-item">
+            <text class="medicine-form-label">{{ sectionName }}</text>
+            <textarea v-model="leafletSections[sectionName]" class="leaflet-textarea" maxlength="20000" auto-height :placeholder="'候选内容可编辑，也可自行补充' + sectionName" />
+          </view>
         </view>
-      </view>
-      <view v-if="isMedicineMode && isDiscoveringLeaflet" class="leaflet-card">
-        <text>正在读取说明书公开页面，请稍候。</text>
-      </view>
+        <view class="notice-box medicine-safety-note">保存前核对药品身份和库存数量；旧百分比库存不能换算为实际数量。系统仅核查库存、有效期与身份资料，不执行医学风险评估。</view>
+      </template>
+
     </view>
 
-    <view v-if="!isMedicineMode || scanResult" class="result-action-bar">
+    <view class="result-action-bar">
       <template v-if="isMedicineMode">
-        <view class="action-btn secondary" @click="chooseAndScan('medicine', '药品信息')">重新识别</view>
-        <view class="action-btn primary" @click="saveResult">{{ isSubmitting ? '入库中...' : '确认入库' }}</view>
+        <view v-if="scanImagePath" class="action-btn secondary" @click="chooseAndScan('medicine', '药品信息')">重新识别</view>
+        <view class="action-btn primary" :class="{ disabled: isSubmitting || loading || !!loadError || leafletLoading }" @click="saveMedicine">{{ isSubmitting ? '保存中…' : medicineId ? '核对并保存' : batchOf ? '保存新批次' : '核对并保存药品' }}</view>
       </template>
       <view v-else class="action-btn primary" @click="submitReport">{{ isSubmitting ? '提交中...' : '确认上传' }}</view>
     </view>
@@ -199,11 +243,12 @@
 
 <script>
 import { verifyFields } from '@/services/modules/workflow.service.js'
-import { discoverLeaflet, importBaikeLeaflet } from '@/services/modules/leaflet.service.js'
 import { API_CONFIG } from '@/config/api.config.js'
-import { confirmOcrResult, scanMedicine, scanReport } from '@/services/modules/ocr.service.js'
+import { scanMedicine, scanReport } from '@/services/modules/ocr.service.js'
 import { submitReport as submitReportApi } from '@/services/modules/health.service.js'
 import { uploadPhoto, uploadReportFile } from '@/services/modules/upload.service.js'
+import { createMedicine, getMedicine, updateMedicine, createMedicineBatch } from '@/services/modules/medicine.service.js'
+import { discoverLeaflet, importBaikeLeaflet, saveLeafletDraft } from '@/services/modules/leaflet.service.js'
 
 const CATEGORIES = ['体检报告', '门诊报告', '住院报告', '急诊报告', '其他报告']
 
@@ -228,18 +273,33 @@ export default {
     return {
       recordDate: '',
       pageMode: this.mode === 'medicine' ? 'medicine' : 'report',
+      medicineId: '',
+      batchOf: '',
+      loading: false,
+      loadError: '',
       isSubmitting: false,
+      leafletLoading: false,
+      leafletError: '',
+      leafletCandidate: null,
+      leafletCandidates: [],
+      leafletSourceLinks: [],
+      leafletCandidateIndex: -1,
+      leafletLookupIdentity: null,
+      leafletDraftSaved: false,
+      leafletSectionNames: ['作用功效', '用法用量', '禁忌'],
+      leafletSections: { 作用功效: '', 用法用量: '', 禁忌: '' },
+      medicine: { name: '', dose: '', stock: '', stock_unit: '', expire: '', specification: '', manufacturer: '', approval_number: '', batch_number: '', low_stock_threshold: 3, expiry_days: 30 },
+      stockUnitOptions: ['片', '粒', '板', '盒', '瓶', '支', '袋', '包', '贴', '管', '丸', '滴', '毫升'],
       sourceType: this.mode === 'medicine' ? 'medicine' : 'report',
       sourceLabel: this.mode === 'medicine' ? '药品信息' : CATEGORIES[0],
       confidence: 0,
       scanResult: null,
       rawFields: [],
       rawTexts: [],
+      scanImagePath: '',
+      scanMessage: '',
       storedFile: '',
       outputDir: '',
-      leafletCandidate: null,
-      isImportingLeaflet: false,
-      isDiscoveringLeaflet: false,
       categories: CATEGORIES,
       categoryIndex: 0,
       form: {
@@ -258,7 +318,12 @@ export default {
     this.pageMode = requestedMode === 'medicine' ? 'medicine' : 'report'
     this.sourceType = this.isMedicineMode ? 'medicine' : 'report'
     this.sourceLabel = this.isMedicineMode ? '药品信息' : this.categories[this.categoryIndex]
-    if (!this.isMedicineMode) {
+    if (this.isMedicineMode) {
+      this.medicineId = options.id || ''
+      this.batchOf = options.batchOf || ''
+      if (this.medicineId) this.loadMedicine()
+      else if (this.batchOf) this.loadBatchSource()
+    } else {
       const now = nowParts()
       this.form.entryDate = now.date
       this.form.entryTime = now.time
@@ -266,15 +331,188 @@ export default {
   },
   computed: {
     isMedicineMode() { return this.mode === 'medicine' || this.pageMode === 'medicine' },
-    pageTitle() { return this.isMedicineMode ? '药箱智能录入' : '档案智能录入' },
-    pageDesc() { return this.isMedicineMode ? '拍摄药盒或说明书，识别药品名称、用法和有效期。' : '拍摄体检报告、诊断证明或化验单，识别后先核对再入库。' },
-    scanTitle() { return this.isMedicineMode ? '识别药品资料' : '选择识别资料类型' },
-    scanDesc() { return this.isMedicineMode ? '建议拍摄完整药盒或说明书，确保药品名称、规格和有效期清晰可见。' : '建议保持文字完整、光线充足，识别完成后请手动确认关键指标。' },
-    noticeText() { return this.isMedicineMode ? '请重点核对药品名称、规格、用法和有效期。确认后会同步到智慧药箱。' : '请重点核对异常指标、日期和医院名称。确认后会同步到健康档案。' },
-    leafletSectionNames() { return ['作用功效', '用法用量', '禁忌'] }
+    pageTitle() { return this.isMedicineMode ? (this.medicineId ? '编辑药品' : this.batchOf ? '新建药品批次' : '药箱智能录入') : '档案智能录入' },
+    pageDesc() { return this.isMedicineMode ? '拍摄药盒或说明书识别信息，也可直接填写药品和库存资料。' : '拍摄体检报告、诊断证明或化验单，识别后先核对再入库。' },
+    scanDesc() { return '建议拍摄完整药盒或说明书，确保药品名称、规格和有效期清晰可见。' },
+    leafletStatusLabel() { return '候选资料（未经审核）' },
+    availableLeafletCandidates() { return this.leafletCandidates.filter(candidate => candidate.status === 'candidate') }
   },
   methods: {
     goBack() { uni.navigateBack() },
+    selectStockUnit(event) {
+      const index = Number(event.detail.value)
+      if (Number.isInteger(index) && index >= 0 && index < this.stockUnitOptions.length) {
+        this.medicine.stock_unit = this.stockUnitOptions[index]
+      }
+    },
+    async loadMedicine() {
+      this.loading = true
+      this.loadError = ''
+      try {
+        const item = await getMedicine(this.medicineId)
+        this.medicine = { low_stock_threshold: 3, expiry_days: 30, ...item, stock: item.stock_verified && item.stock_unit ? String(item.stock) : '' }
+      } catch (error) {
+        this.loadError = error?.message || '加载失败'
+      } finally {
+        this.loading = false
+      }
+    },
+    async loadBatchSource() {
+      this.loading = true
+      this.loadError = ''
+      try {
+        const item = await getMedicine(this.batchOf)
+        this.medicine = {
+          name: item.name, dose: item.dose, stock: '', stock_unit: item.stock_unit,
+          expire: '', specification: item.specification, manufacturer: item.manufacturer,
+          approval_number: item.approval_number, batch_number: '',
+          low_stock_threshold: item.low_stock_threshold, expiry_days: item.expiry_days
+        }
+      } catch (error) {
+        this.loadError = error?.message || '加载药品身份失败'
+      } finally {
+        this.loading = false
+      }
+    },
+    fillMedicineFromOcr(fields) {
+      const labelMap = {
+        name: ['药品名称', '通用名称', '商品名称'], dose: ['用法用量', '用法', '用量'],
+        specification: ['规格'], expire: ['有效期', '有效期至'],
+        manufacturer: ['生产企业', '生产厂家', '上市许可持有人', '委托生产企业', '制造商'],
+        approval_number: ['批准文号'], batch_number: ['批号', '产品批号']
+      }
+      for (const [key, labels] of Object.entries(labelMap)) {
+        const value = fields.find(field => labels.includes(field.label))?.value || ''
+        if (value && !String(this.medicine[key] || '').trim()) this.medicine[key] = value
+      }
+      this.medicine.imagePath = this.storedFile || this.medicine.imagePath || ''
+      this.medicine.ocrOutputDir = this.outputDir || this.medicine.ocrOutputDir || ''
+      this.scanMessage = '识别信息已填入空白项，请核对并补全库存数量和单位。'
+      if (this.medicine.name.trim()) this.findLeaflet()
+    },
+    async findLeaflet() {
+      const genericName = this.medicine.name.trim()
+      if (!genericName || this.leafletLoading) return
+      this.leafletLoading = true
+      this.leafletError = ''
+      if (this.leafletCandidate) {
+        for (const name of this.leafletSectionNames) this.leafletSections[name] = ''
+      }
+      this.leafletCandidate = null
+      this.leafletCandidates = []
+      this.leafletSourceLinks = []
+      this.leafletCandidateIndex = -1
+      this.leafletLookupIdentity = {
+        generic_name: genericName,
+        manufacturer: (this.medicine.manufacturer || '').trim(),
+        specification: (this.medicine.specification || '').trim(),
+        approval_number: (this.medicine.approval_number || '').trim()
+      }
+      try {
+        const result = await discoverLeaflet(this.leafletLookupIdentity)
+        this.leafletCandidates = (result.candidates || []).filter(candidate => candidate.status === 'candidate')
+        this.leafletSourceLinks = result.source_links || []
+        if (!this.leafletCandidates.length && !this.leafletSourceLinks.length) {
+          uni.showModal({ title: '查找失败', content: '未找到可核对的说明书资料，请检查药名、规格后重试。', showCancel: false })
+        }
+      } catch (error) {
+        uni.showModal({ title: '查找失败', content: error?.message || '说明书查找失败，请稍后重试。', showCancel: false })
+      } finally {
+        this.leafletLoading = false
+      }
+    },
+    openLeafletSource(url) {
+      uni.setClipboardData({ data: url, success: () => uni.showToast({ title: '链接已复制，请在浏览器核对', icon: 'none' }) })
+    },
+    selectLeafletCandidate(index) {
+      const candidate = this.leafletCandidates[index]
+      if (!candidate) return
+      this.leafletCandidate = candidate
+      this.leafletCandidateIndex = index
+      for (const name of this.leafletSectionNames) {
+        this.leafletSections[name] = candidate.status === 'candidate' ? candidate.sections?.[name] || '' : ''
+      }
+    },
+    async saveLeafletDraft() {
+      const sections = Object.fromEntries(this.leafletSectionNames.map(name => [name, this.leafletSections[name].trim()]))
+      const filledSections = Object.fromEntries(Object.entries(sections).filter(([, content]) => content))
+      if (!Object.keys(filledSections).length || this.leafletDraftSaved) return
+      const identity = {
+        generic_name: this.medicine.name.trim(),
+        manufacturer: (this.medicine.manufacturer || '').trim(),
+        specification: (this.medicine.specification || '').trim(),
+        approval_number: (this.medicine.approval_number || '').trim()
+      }
+      const lookedUp = this.leafletCandidate?.status === 'candidate'
+        && this.leafletCandidate.candidate_id
+        && this.leafletCandidate.content_hash
+        && this.leafletLookupIdentity
+        && Object.keys(identity).every(key => identity[key] === this.leafletLookupIdentity[key])
+      if (lookedUp) {
+        await importBaikeLeaflet({
+          ...identity,
+          candidate_id: this.leafletCandidate.candidate_id,
+          content_hash: this.leafletCandidate.content_hash,
+          sections,
+          confirmed: true
+        })
+      } else {
+        await saveLeafletDraft({ ...identity, sections: filledSections })
+      }
+      this.leafletDraftSaved = true
+    },
+    async saveMedicine() {
+      if (this.isSubmitting || this.loading || this.loadError || this.leafletLoading) return
+      if (!this.medicine.name.trim()) {
+        uni.showToast({ title: '请先填写药品名称', icon: 'none' })
+        return
+      }
+      if (!/^\d+$/.test(String(this.medicine.stock)) || !Number.isSafeInteger(Number(this.medicine.stock)) || !String(this.medicine.stock_unit || '').trim()) {
+        uni.showToast({ title: '请填写非负整数库存和单位', icon: 'none' })
+        return
+      }
+      for (const field of ['low_stock_threshold', 'expiry_days']) {
+        if (!/^\d+$/.test(String(this.medicine[field])) || !Number.isSafeInteger(Number(this.medicine[field]))) {
+          uni.showToast({ title: '提醒阈值须为非负整数', icon: 'none' })
+          return
+        }
+      }
+      const expiry = String(this.medicine.expire || '').trim()
+      if (expiry && (!/^\d{4}-\d{2}-\d{2}$/.test(expiry) || isNaN(Date.parse(expiry + 'T00:00:00Z')) || new Date(expiry + 'T00:00:00Z').toISOString().slice(0, 10) !== expiry)) {
+        uni.showToast({ title: '有效期须为真实日期 YYYY-MM-DD', icon: 'none' })
+        return
+      }
+      this.isSubmitting = true
+      let medicineSaved = false
+      uni.showLoading({ title: '保存中' })
+      try {
+        const payload = {
+          ...this.medicine,
+          name: this.medicine.name.trim(), dose: String(this.medicine.dose || '').trim(),
+          stock: Number(this.medicine.stock), stock_unit: String(this.medicine.stock_unit).trim(), stock_verified: true,
+          expire: expiry, low_stock_threshold: Number(this.medicine.low_stock_threshold), expiry_days: Number(this.medicine.expiry_days), risk: ''
+        }
+        let savedMedicine
+        if (this.medicineId) savedMedicine = await updateMedicine(this.medicineId, payload)
+        else if (this.batchOf) savedMedicine = await createMedicineBatch(this.batchOf, payload)
+        else savedMedicine = await createMedicine(payload)
+        if (!this.medicineId && !this.batchOf && savedMedicine?.id) this.medicineId = savedMedicine.id
+        medicineSaved = true
+        if (!this.batchOf) await this.saveLeafletDraft()
+        const hasLeafletContent = this.leafletSectionNames.some(name => this.leafletSections[name].trim())
+        const successMessage = this.batchOf ? '新批次已保存' : hasLeafletContent ? '药品与说明书草稿已保存' : '药品已保存'
+        uni.showToast({ title: successMessage, icon: 'success' })
+        setTimeout(() => uni.navigateBack(), 500)
+      } catch (error) {
+        const message = medicineSaved
+          ? `药品已保存，说明书待审核草稿保存失败：${error?.message || '请重试'}`
+          : error?.message || '保存失败'
+        uni.showToast({ title: message, icon: 'none' })
+      } finally {
+        this.isSubmitting = false
+        uni.hideLoading()
+      }
+    },
     onCategoryChange(event) {
       this.categoryIndex = Number(event.detail.value)
       this.sourceLabel = this.categories[this.categoryIndex]
@@ -465,21 +703,34 @@ export default {
         uni.hideLoading()
       }
     },
-    chooseAndScan(type, label) {
+    chooseAndScan(type, label, sourceTypes = ['album', 'camera']) {
       this.sourceType = type
       this.sourceLabel = label
       uni.chooseImage({
         count: 1,
-        sourceType: ['album', 'camera'],
+        sourceType: sourceTypes,
         success: async (res) => {
           const filePath = res.tempFilePaths[0]
+          if (!filePath) return
+          this.scanImagePath = filePath
+          this.scanResult = null
+          this.leafletCandidate = null
+          this.leafletCandidates = []
+          this.leafletSourceLinks = []
+          this.leafletCandidateIndex = -1
           uni.showLoading({ title: '识别中' })
           try {
             const result = type === 'medicine'
               ? await scanMedicine(filePath, { source_type: type })
               : await scanReport(filePath, { source_type: type })
             this.applyScanResult(result)
-            uni.showToast({ title: '识别完成', icon: 'success' })
+            if (this.isMedicineMode) {
+              this.fillMedicineFromOcr(this.rawFields)
+              uni.showToast({ title: '识别完成，请核对并补全库存', icon: 'success' })
+            } else {
+              uni.showToast({ title: '识别完成', icon: 'success' })
+            }
+            uni.hideLoading()
           } catch (error) {
             uni.showToast({ title: error?.message || '识别失败', icon: 'none' })
           } finally {
@@ -488,13 +739,24 @@ export default {
         }
       })
     },
+    previewScanImage() {
+      if (this.scanImagePath) uni.previewImage({ urls: [this.scanImagePath], current: this.scanImagePath })
+    },
+    clearMedicineScan() {
+      this.scanImagePath = ''
+      this.scanResult = null
+      this.confidence = 0
+      this.rawFields = []
+      this.rawTexts = []
+      this.storedFile = ''
+      this.outputDir = ''
+    },
     applyScanResult(result) {
       this.confidence = result.confidence || 0
       this.rawFields = Array.isArray(result.fields) ? result.fields : []
       this.rawTexts = Array.isArray(result.texts) ? result.texts : []
       this.storedFile = result.storedFile || ''
       this.outputDir = result.outputDir || ''
-      this.leafletCandidate = null
       this.recordDate = this.rawFields.find(field => ['检查日期', '报告日期', '检测日期'].includes(field.label))?.value || ''
       this.scanResult = this.rawFields.map((item) => ({
         label: item.label || item.name || '字段',
@@ -512,32 +774,6 @@ export default {
           status: 'pending'
         }))
       }
-      if (this.isMedicineMode) this.discoverLeafletCandidate()
-    },
-    async discoverLeafletCandidate() {
-      const genericName = this.rawFields.find((field) => ['药品名称', '通用名称', '商品名称'].includes(field.label))?.value
-      if (!genericName || this.isDiscoveringLeaflet) return
-      this.isDiscoveringLeaflet = true
-      try {
-        const result = await discoverLeaflet({
-          generic_name: genericName,
-          manufacturer: this.rawFields.find((field) => ['生产企业', '生产厂家', '上市许可持有人', '制造商'].includes(field.label))?.value || '',
-          specification: this.rawFields.find((field) => field.label === '规格')?.value || '',
-          approval_number: this.rawFields.find((field) => field.label === '批准文号')?.value || ''
-        })
-        this.leafletCandidate = result.candidates?.[0] || null
-      } catch (error) {
-        this.leafletCandidate = {
-          source_type: 'baike_browser_agent',
-          source_url: '',
-          title: genericName,
-          confidence: 0,
-          status: 'manual_required',
-          reason: `OCR 已完成，但说明书查找失败：${error?.message || '请稍后重试'}`
-        }
-      } finally {
-        this.isDiscoveringLeaflet = false
-      }
     },
     async confirmFields() {
       try {
@@ -552,57 +788,6 @@ export default {
         return false
       }
     },
-    async saveResult() {
-      if (this.isSubmitting || !await this.confirmFields()) return
-      this.isSubmitting = true
-      uni.showLoading({ title: '入库中' })
-      try {
-        const title = this.sourceType === 'medicine' ? '药品信息确认' : '体检报告确认'
-        await confirmOcrResult({
-          confirmed: true,
-          recordDate: this.recordDate,
-          sourceType: this.sourceType,
-          title,
-          fields: this.scanResult,
-          texts: this.rawTexts,
-          storedFile: this.storedFile,
-          outputDir: this.outputDir,
-          leafletCandidate: this.leafletCandidate
-        })
-        uni.showToast({ title: '已入库', icon: 'success' })
-        setTimeout(() => uni.navigateBack(), 500)
-      } catch (error) {
-        uni.showToast({ title: error?.message || '入库失败', icon: 'none' })
-      } finally {
-        this.isSubmitting = false
-        uni.hideLoading()
-      }
-    },
-    async importLeaflet() {
-      if (this.isImportingLeaflet || !this.leafletCandidate || this.leafletCandidate.status !== 'candidate') return
-      this.isImportingLeaflet = true
-      try {
-        await importBaikeLeaflet({
-          generic_name: this.leafletCandidate.title,
-          candidate_id: this.leafletCandidate.candidate_id,
-          content_hash: this.leafletCandidate.content_hash,
-          confirmed: true,
-          manufacturer: this.rawFields.find((field) => ['生产企业', '生产厂家', '上市许可持有人', '制造商'].includes(field.label))?.value || '',
-          specification: this.rawFields.find((field) => field.label === '规格')?.value || '',
-          approval_number: this.rawFields.find((field) => field.label === '批准文号')?.value || ''
-        })
-        this.leafletCandidate = {
-          ...this.leafletCandidate,
-          status: 'pending_review',
-          reason: '说明书已导入，等待审核后才会进入健康知识库。'
-        }
-        uni.showToast({ title: '说明书已待审核', icon: 'success' })
-      } catch (error) {
-        uni.showToast({ title: error?.message || '说明书导入失败', icon: 'none' })
-      } finally {
-        this.isImportingLeaflet = false
-      }
-    }
   }
 }
 </script>
@@ -620,7 +805,7 @@ export default {
 .page-content.with-action-bar { padding-bottom: 190rpx; }
 .page-desc { display: block; font-size: 26rpx; color: #71817A; line-height: 1.6; }
 
-.form-card, .scan-card, .result-card { margin-top: 28rpx; padding: 30rpx; border-radius: 22rpx; background: #FFFFFF; border: 1rpx solid #DDE7E1; box-shadow: 0 10rpx 24rpx rgba(31, 72, 55, 0.05); }
+.form-card, .result-card { margin-top: 28rpx; padding: 30rpx; border-radius: 22rpx; background: #FFFFFF; border: 1rpx solid #DDE7E1; box-shadow: 0 10rpx 24rpx rgba(31, 72, 55, 0.05); }
 .form-card .section-title { display: block; }
 .section-head { display: flex; justify-content: space-between; align-items: center; gap: 20rpx; }
 .section-title { font-size: 30rpx; color: #17231F; font-weight: 700; }
@@ -676,19 +861,33 @@ export default {
 .file-delete { flex-shrink: 0; margin-left: 20rpx; color: #B91C1C; font-size: 24rpx; }
 .empty-tip { display: block; margin-top: 20rpx; color: #A8B4AE; font-size: 24rpx; }
 
-
-.scan-frame { position: relative; width: 100%; height: 280rpx; border-radius: 16rpx; background: #F0FAF6; display: flex; align-items: center; justify-content: center; }
-.scan-image { width: 88rpx; height: 88rpx; opacity: 0.6; }.corner { position: absolute; width: 46rpx; height: 46rpx; border-color: #0E9F8E; border-style: solid; }.top-left { left: 26rpx; top: 26rpx; border-width: 6rpx 0 0 6rpx; }.top-right { right: 26rpx; top: 26rpx; border-width: 6rpx 6rpx 0 0; }.bottom-left { left: 26rpx; bottom: 26rpx; border-width: 0 0 6rpx 6rpx; }.bottom-right { right: 26rpx; bottom: 26rpx; border-width: 0 6rpx 6rpx 0; }
-.scan-title { display: block; margin-top: 28rpx; font-size: 32rpx; color: #17231F; font-weight: 700; }.scan-desc { display: block; margin-top: 12rpx; font-size: 25rpx; color: #71817A; line-height: 1.55; }
-.scan-actions { display: grid; gap: 16rpx; margin-top: 28rpx; }.scan-btn, .save-btn { height: 84rpx; display: flex; align-items: center; justify-content: center; border-radius: 14rpx; background: #F4F7F5; color: #50605A; font-size: 28rpx; font-weight: 600; border: 1rpx solid #DDE7E1; }.scan-btn.primary, .save-btn { background: #0E9F8E; color: #FFFFFF; border-color: #0E9F8E; font-weight: 700; }
+.medicine-scan-hint { display: block; margin-top: 20rpx; color: #71817A; font-size: 23rpx; line-height: 1.5; }
+.medicine-form-item { margin-top: 24rpx; padding: 24rpx; border-radius: 14rpx; background: #F4F7F5; }
+.medicine-form-label { display: block; margin-bottom: 12rpx; color: #71817A; font-size: 24rpx; }
+.medicine-form-item input { width: 100%; font-size: 28rpx; color: #17231F; background: transparent; }
+.stock-input-row { display: flex; align-items: center; gap: 16rpx; }
+.stock-input-row input:first-child { flex: 2; min-width: 0; }
+.stock-unit-picker { flex: 1; min-width: 0; padding-left: 16rpx; border-left: 1rpx solid #DDE7E1; font-size: 28rpx; color: #17231F; }
+.stock-unit-placeholder { color: #999; }
+.stock-unit-arrow { margin-left: 6rpx; color: #71817A; }
+.form-hint { display: block; margin-top: 14rpx; color: #50605A; font-size: 23rpx; line-height: 1.5; }
+.leaflet-lookup { margin: 22rpx 0 0; height: 78rpx; display: flex; align-items: center; justify-content: center; border-radius: 14rpx; background: #E1F3ED; color: #0E7F72; font-size: 26rpx; font-weight: 700; }
+.leaflet-item { background: #F7FAF8; }
+.leaflet-textarea { width: 100%; min-height: 120rpx; box-sizing: border-box; padding: 16rpx; border-radius: 10rpx; background: #FFFFFF; color: #17231F; font-size: 26rpx; line-height: 1.5; }
+.error-message { color: #B45309; }
+.medicine-safety-note { margin-top: 22rpx; }
+.action-btn.disabled { opacity: 0.55; }
+.save-btn { height: 84rpx; display: flex; align-items: center; justify-content: center; border-radius: 14rpx; background: #0E9F8E; color: #FFFFFF; font-size: 28rpx; font-weight: 700; border: 1rpx solid #0E9F8E; }
 
 .confidence { padding: 8rpx 14rpx; border-radius: 999rpx; background: #E1F3ED; color: #0E9F8E; font-size: 22rpx; font-weight: 700; }
 .result-meta { display: flex; justify-content: space-between; align-items: center; margin-top: 24rpx; padding-bottom: 20rpx; border-bottom: 1rpx solid #E8F1ED; }.result-meta-label { color: #71817A; font-size: 25rpx; }.result-meta-value { color: #17231F; font-size: 25rpx; font-weight: 700; }
 .table-scroll { width: 100%; margin-top: 12rpx; }
 .ocr-table { min-width: 1080rpx; }
-.ocr-table.medicine { min-width: 860rpx; }.medicine-name { width: 300rpx; color: #17231F; }.medicine-value { width: 430rpx; color: #17231F; }.medicine-status { width: 130rpx; text-align: center; color: #187A83; font-weight: 600; }.medicine-table-head .table-cell { color: #187A83; }.medicine-table-row { min-height: 92rpx; }
 .table-row { display: flex; align-items: center; min-height: 82rpx; border-bottom: 1rpx solid #E8F1ED; }.table-row.warning { background: #FFF9F1; }.table-head { min-height: 68rpx; background: #F0FAF6; border-radius: 10rpx; border-bottom: none; }.table-cell { flex-shrink: 0; padding: 18rpx 14rpx; box-sizing: border-box; color: #50605A; font-size: 23rpx; line-height: 1.35; word-break: break-all; }.table-cell.name { width: 360rpx; color: #17231F; }.table-cell.value { width: 170rpx; font-weight: 700; color: #17231F; }.table-cell.unit { width: 160rpx; }.table-cell.reference { width: 230rpx; }.table-cell.status { width: 140rpx; text-align: center; color: #36B37E; font-weight: 600; }.table-head .table-cell { padding-top: 14rpx; padding-bottom: 14rpx; color: #0E9F8E; font-size: 22rpx; font-weight: 700; }.table-row.warning .table-cell.value, .table-cell.status.warning { color: #C56F20; }.table-cell.status.pending { color: #9A7A3A; }
 .notice-box { margin-top: 22rpx; padding: 24rpx; border-radius: 14rpx; background: #FFF7ED; color: #B96B25; font-size: 24rpx; line-height: 1.5; border: 1rpx solid #F3D8B7; }
+.leaflet-options { margin-top: 18rpx; }
+.leaflet-option { padding: 18rpx; margin-top: 12rpx; border: 1rpx solid #DDE7E1; border-radius: 12rpx; color: #50605A; word-break: break-all; }
+.leaflet-option.selected { border-color: #0E9F8E; background: #F0FAF6; color: #0E7F72; }
 .leaflet-source { display: block; margin-top: 16rpx; color: #71817A; font-size: 23rpx; }
 .leaflet-section { margin-top: 22rpx; padding-top: 20rpx; border-top: 1rpx solid #E8F1ED; }
 .leaflet-section-title { display: block; color: #0E7F72; font-size: 27rpx; font-weight: 700; }

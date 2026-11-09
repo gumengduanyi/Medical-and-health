@@ -9,17 +9,6 @@
     </view>
 
     <view class="page-content">
-      <view v-if="trendResult" class="report-card">
-        <text>已确认报告的指标趋势</text>
-        <view v-for="trend in trendResult.trends" :key="trend.label + trend.unit">
-          <text>{{ trend.label }}（{{ trend.unit }}）</text>
-          <view v-for="point in trend.points" :key="point.record_id + point.date">{{ point.date }}：{{ point.value }}；参考 {{ point.reference || '未标注' }}</view>
-          <view>变化量：{{ trend.delta === null ? '数据不足或同日结果待核对' : trend.delta }}</view>
-          <view v-if="trend.reference_changed">参考范围发生变化，请核对</view>
-        </view>
-        <view v-for="(item, index) in trendResult.excluded" :key="index">{{ item.label || item.record_id }}：{{ item.reason }}</view>
-        <text>{{ trendResult.notice }}</text>
-      </view>
       <view class="page-intro">
         <view>
           <text class="page-title">健康报告</text>
@@ -50,8 +39,13 @@
         </view>
       </view>
 
-      <view v-if="filteredReports.length" class="report-list">
-        <view class="report-card" v-for="item in filteredReports" :key="item.id || item.title">
+      <view v-if="loading" class="empty-state"><text class="empty-title">正在加载报告…</text></view>
+      <view v-else-if="loadError" class="empty-state">
+        <text class="empty-title">{{ loadError }}</text>
+        <button @click="loadReports">重试</button>
+      </view>
+      <view v-else-if="filteredReports.length" class="report-list">
+        <view class="report-card" v-for="item in filteredReports" :key="item.id || item.title" @click="openReport(item)">
           <view class="report-bar"></view>
           <view class="report-info">
             <view class="report-top">
@@ -77,19 +71,15 @@
 <script>
 import FloatingAction from '@/components/FloatingAction/FloatingAction.vue'
 import { smoothNavigateTo } from '@/utils/router.js'
-import { analyzeTrends } from '@/services/modules/workflow.service.js'
-import { getHealthRecords } from '@/services/modules/health.service.js'
+import { getReports } from '@/services/modules/health.service.js'
 
 export default {
   components: { FloatingAction },
   data() {
     return {
-      trendResult: null,
-      reports: [
-        { id: 'annual-checkup', title: '年度体检报告', desc: '已识别 36 项指标，3 项需关注', date: '2026-04-18', status: '已入库' },
-        { id: 'blood-test', title: '血常规化验单', desc: '白细胞、血红蛋白等指标正常', date: '2026-03-22', status: '已分析' },
-        { id: 'diagnosis', title: '诊断证明', desc: '心内科复诊记录，已关联药品', date: '2026-03-22', status: '已关联' }
-      ],
+      reports: [],
+      loading: false,
+      loadError: '',
       timeFilter: 'all',
       timeOptions: [
         { label: '全部', value: 'all' },
@@ -112,22 +102,27 @@ export default {
       uni.navigateBack()
     },
     async loadReports() {
+      this.loading = true
+      this.loadError = ''
       try {
-        const records = await getHealthRecords()
-        if (!Array.isArray(records)) return
-        this.trendResult = await analyzeTrends(records)
-        this.reports = records.map((item, index) => ({
-          id: item.id || `report-${index}`,
-          title: item.title || '健康报告',
+        const reports = await getReports()
+        this.reports = Array.isArray(reports) ? reports.map((item) => ({
+          ...item,
+          title: item.name || '健康报告',
           desc: Array.isArray(item.items) && item.items.length
             ? `已识别 ${item.items.length} 项指标${item.items.filter((field) => field.status === 'warning').length ? `，${item.items.filter((field) => field.status === 'warning').length} 项需关注` : ''}`
-            : (item.content ? String(item.content).slice(0, 72) : '已保存的健康记录'),
-          date: item.date || '未标注日期',
-          status: item.status || '已入库'
-        }))
+            : (item.remark || item.category || '已保存的健康报告'),
+          date: String(item.reportTime || item.report_time || '').slice(0, 10) || '未标注日期'
+        })) : []
       } catch (error) {
-        uni.showToast({ title: error?.message || '报告加载失败', icon: 'none' })
+        this.reports = []
+        this.loadError = error?.message || '报告加载失败'
+      } finally {
+        this.loading = false
       }
+    },
+    openReport(item) {
+      smoothNavigateTo(`/pages/report_detail/report_detail?id=${encodeURIComponent(item.id)}`)
     },
     goOcrScan() {
       smoothNavigateTo('/pages-sub/ocr_scan/ocr_scan')

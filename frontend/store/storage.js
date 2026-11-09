@@ -1,9 +1,13 @@
+import { IS_DEVELOPMENT } from '@/config/api.config.js'
+
+const authStoragePrefix = IS_DEVELOPMENT ? 'dev_' : ''
+
 const STORAGE_KEYS = {
   healthProfile: 'health_profile',
   medicines: 'medicines',
   floatingActionPosition: 'floating_action_position',
-  authToken: 'auth_token',
-  currentUser: 'current_user'
+  authToken: `${authStoragePrefix}auth_token`,
+  currentUser: `${authStoragePrefix}current_user`
 }
 
 export function getStorage(key, defaultValue = null) {

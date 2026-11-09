@@ -31,14 +31,18 @@ def inspect_cabinet(medicines, today, low_stock, expiry_days):
     for medicine in medicines:
         mid = medicine.id
         def add(code, message):
-            findings.append({"medicine_id": mid, "name": medicine.name, "code": code, "message": message})
-        if medicine.stock <= low_stock:
+            findings.append({"id": mid, "medicine_id": mid, "name": medicine.name, "code": code, "message": message})
+        if not medicine.stock_verified or not medicine.stock_unit.strip():
+            add("stock_unverified", "库存数量或单位尚未核实，请核对实际库存")
+        elif medicine.stock <= (medicine.low_stock_threshold if low_stock is None else low_stock):
             add("low_stock", "库存达到补货阈值，请核对实际库存")
         try:
+            if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", medicine.expire):
+                raise ValueError("invalid expiry")
             remaining = (date.fromisoformat(medicine.expire) - today).days
             if remaining < 0:
                 add("expired", "已超过记录的有效期，请核对")
-            elif remaining <= expiry_days:
+            elif remaining <= (medicine.expiry_days if expiry_days is None else expiry_days):
                 add("expiring", f"记录的有效期剩余 {remaining} 天")
         except ValueError:
             add("unknown_expiry", "有效期缺失或格式不明确")

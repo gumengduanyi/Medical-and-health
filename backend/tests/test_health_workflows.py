@@ -18,7 +18,7 @@ def test_verify_missing_duplicate_and_date():
 
 
 def test_cabinet_expiry_and_inventory():
-    result = inspect_cabinet([Medicine(id="m1", name="药品", expire="2026-01-01", stock=0)], date(2026, 2, 1), 3, 30)
+    result = inspect_cabinet([Medicine(id="m1", name="药品", expire="2026-01-01", stock=0, stock_unit="片", stock_verified=True)], date(2026, 2, 1), 3, 30)
     assert {f["code"] for f in result["findings"]} == {"expired", "low_stock", "missing_identity"}
 
 
