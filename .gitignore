@@ -10,6 +10,10 @@ backend/__pycache__/
 backend/**/__pycache__/
 backend/.env
 backend/health_assistant.db
+/health_assistant.db
+/health_assistant.db-*
+/uploads/
+/runtime/
 backend/uploads/*
 backend/runtime/*
 !backend/uploads/.gitkeep
