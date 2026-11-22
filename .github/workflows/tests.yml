@@ -46,7 +46,7 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements*.txt
       - name: Install dependencies
-        run: python -m pip install -r backend/requirements.txt -r backend/requirements-migrations.txt -r backend/requirements-dev.txt
+        run: python -m pip install -r backend/requirements.txt -r backend/requirements-migrations.txt -r backend/requirements-leaflet-pdf.txt -r backend/requirements-dev.txt
       - name: Run backend tests
         working-directory: backend
         run: python -m pytest -q tests --disable-warnings

@@ -214,7 +214,8 @@ def test_ledger_undo_discard_stocktake_and_stale_protection(client):
 def test_manual_plans_checkin_once_no_auto_deductions(client):
     from datetime import timedelta
     med = batch(client)
-    day = date.today().isoformat()
+    today_date = medicine_management.cabinet_today()
+    day = today_date.isoformat()
     plan_payload = dict(times=['00:01', '23:59'], quantity=2, start_date=day)
     plan = client.post('/api/medicines/'+med['id']+'/plans', json=plan_payload).json()
     today = client.get('/api/medicines/manage/overview').json()
@@ -226,7 +227,7 @@ def test_manual_plans_checkin_once_no_auto_deductions(client):
     assert client.post(path, json=payload | {'request_id':'another-key'}).status_code == 200
     assert client.get('/api/medicines/'+med['id']).json()['stock'] == 3
     assert client.get('/api/medicines/today').json()['adherence'] == dict(taken=1,total=2,missed=0,rate=0.5)
-    assert client.post(path, json=payload | {'date':(date.today()-timedelta(days=1)).isoformat()}).status_code == 409
+    assert client.post(path, json=payload | {'date':(today_date-timedelta(days=1)).isoformat()}).status_code == 409
     client.delete('/api/medicines/plans/'+plan['id'])
     assert client.post(path,json=payload | {'time':'23:59','request_id':'inactive'}).status_code == 409
     assert client.get('/api/medicines/'+med['id']).json()['stock'] == 3
