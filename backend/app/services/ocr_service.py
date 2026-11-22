@@ -1,22 +1,28 @@
 from __future__ import annotations
 
 import json
+import logging
+import math
 import re
-import subprocess
-import tempfile
-import textwrap
+import shutil
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from html import escape
 from html.parser import HTMLParser
 from pathlib import Path
-from threading import BoundedSemaphore, Lock
+from threading import Event, Lock, Thread
 from typing import Any
 
 from fastapi import UploadFile
+from sqlalchemy import and_, delete, func, or_, select, text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.db.member_scope import CURRENT_MEMBER, self_member_id
+from app.db.models import OcrJobORM, OcrQueueLockORM, UploadAssetORM
 from app.schemas.models import (
     MedicalRecord,
     MedicalRecordItem,
@@ -25,6 +31,8 @@ from app.schemas.models import (
     OcrConfirmResponse,
 )
 from app.services import data_store
+from app.services.medicine_ocr_regions import associated_strength
+from app.services.ocr_process import run_resident_ocr
 from app.services.upload_service import detect_image_type
 
 
@@ -32,12 +40,15 @@ class OcrCapacityError(RuntimeError):
     pass
 
 
-OCR_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ocr-job")
-OCR_JOB_SLOTS = BoundedSemaphore(settings.ocr_max_pending_jobs)
-OCR_JOBS: dict[str, dict[str, Any]] = {}
-OCR_JOBS_LOCK = Lock()
 MAX_RETAINED_OCR_JOBS = 500
+OCR_JOB_RETENTION = timedelta(hours=24)
+MAX_OCR_ATTEMPTS = 3
+MAX_OCR_RESULT_BYTES = 8 * 1024 * 1024
 MAX_OCR_IMAGE_SIZE = 15 * 1024 * 1024
+logger = logging.getLogger(__name__)
+OCR_WORKER_STOP = Event()
+OCR_WORKER_THREAD: Thread | None = None
+OCR_WORKER_LOCK = Lock()
 OCR_EXTENSIONS = {
     "jpeg": ".jpg",
     "png": ".png",
@@ -56,7 +67,7 @@ def _safe_filename(name: str | None, detected_type: str = "jpeg") -> str:
     return f"ocr_{int(time.time() * 1000)}_{uuid.uuid4().hex[:8]}{suffix}"
 
 
-def _save_upload(file: UploadFile) -> Path:
+def _save_upload(file: UploadFile | None) -> Path:
     if file is None:
         raise ValueError("请上传需要识别的图片")
 
@@ -77,136 +88,14 @@ def _save_upload(file: UploadFile) -> Path:
     return image_path
 
 
-def _run_ppstructure(image_path: Path, source_type: str = "report") -> dict[str, Any]:
-    script = textwrap.dedent(
-        """
-        import json
-        import sys
-        from pathlib import Path
-
-        import cv2
-        from PIL import Image, UnidentifiedImageError
-        from paddleocr import PPStructureV3
-
-
-        def safe_call(obj, method_name, *args):
-            method = getattr(obj, method_name, None)
-            if not callable(method):
-                return False
-            try:
-                method(*args)
-                return True
-            except Exception:
-                return False
-
-
-        image_path = Path(sys.argv[1])
-        output_dir = Path(sys.argv[2])
-        visual_dir = output_dir / 'visual'
-        visual_dir.mkdir(parents=True, exist_ok=True)
-
-        max_pixels = int(sys.argv[8])
-        try:
-            with Image.open(image_path) as source:
-                width, height = source.size
-                if width * height > max_pixels:
-                    raise ValueError(f'图片像素数超过上限 {max_pixels}: {width}x{height}')
-        except UnidentifiedImageError:
-            pass
-
-        cv2.setNumThreads(1)
-        image = cv2.imread(str(image_path))
-        if image is None:
-            raise ValueError(f'图片读取失败: {image_path}')
-
-        # OCR 对小字和低对比度照片更敏感，先做轻量放大并限制最长边。
-        height, width = image.shape[:2]
-        max_side = int(sys.argv[3])
-        use_orientation = sys.argv[4] == '1'
-        use_unwarping = sys.argv[5] == '1'
-        scale = min(2.0, max_side / max(height, width))
-        if abs(scale - 1.0) > 0.01:
-            interpolation = cv2.INTER_CUBIC if scale > 1 else cv2.INTER_AREA
-            image = cv2.resize(image, None, fx=scale, fy=scale, interpolation=interpolation)
-        lab = cv2.cvtColor(image, cv2.COLOR_BGR2LAB)
-        lightness, a_channel, b_channel = cv2.split(lab)
-        clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
-        image = cv2.cvtColor(cv2.merge((clahe.apply(lightness), a_channel, b_channel)), cv2.COLOR_LAB2BGR)
-
-        use_tables = sys.argv[7] == '1'
-        engine_options = {
-            'use_table_recognition': use_tables,
-            'use_doc_orientation_classify': use_orientation,
-            'use_doc_unwarping': use_unwarping,
-        }
-        if not use_tables:
-            engine_options.update({
-                'use_formula_recognition': False,
-                'use_chart_recognition': False,
-                'use_seal_recognition': False,
-                'use_region_detection': False,
-                'layout_detection_model_name': None,
-                'text_detection_model_name': 'PP-OCRv5_mobile_det',
-                'text_recognition_model_name': 'PP-OCRv5_mobile_rec',
-                'use_textline_orientation': False,
-            })
-        engine = PPStructureV3(**engine_options)
-        result = engine.predict(
-            image,
-            use_table_recognition=use_tables,
-            use_doc_orientation_classify=use_orientation,
-            use_doc_unwarping=use_unwarping,
-            use_e2e_wireless_table_rec_model=use_tables,
-        )
-
-        first = result[0] if result else None
-        if first is not None:
-            safe_call(first, 'save_to_img', str(visual_dir))
-            safe_call(first, 'save_to_html', str(visual_dir))
-            safe_call(first, 'save_to_xlsx', str(visual_dir))
-
-        def json_default(value):
-            if hasattr(value, 'tolist'):
-                return value.tolist()
-            return str(value)
-
-        serializable = json.loads(json.dumps(result, ensure_ascii=False, default=json_default))
-        if len(sys.argv) > 6 and sys.argv[6] == '1':
-            (output_dir / 'engine.json').write_text(json.dumps(serializable, ensure_ascii=False), encoding='utf-8')
-        print(json.dumps(serializable, ensure_ascii=False))
-        """
-    )
-    output_dir = image_path.parent / f"{image_path.stem}_structure"
-    output_dir.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", suffix=".py", encoding="utf-8", delete=False) as script_file:
-        script_file.write(script)
-        script_path = Path(script_file.name)
-
-    try:
-        completed = subprocess.run(
-            [settings.ocr_python, str(script_path), str(image_path), str(output_dir),
-             str(settings.ocr_max_side), "1" if settings.ocr_use_orientation else "0",
-             "1" if settings.ocr_use_unwarping else "0",
-              "1" if settings.ocr_save_engine_result else "0",
-             "1" if source_type != "medicine" else "0",
-             str(settings.ocr_max_image_pixels)],
-            capture_output=True,
-            text=True,
-            timeout=settings.ocr_timeout_seconds,
-            check=False,
-        )
-    finally:
-        script_path.unlink(missing_ok=True)
-
-    if completed.returncode != 0:
-        error_output = (completed.stderr or completed.stdout or "").strip()
-        detail = error_output[-2000:] if error_output else "无错误输出"
-        raise RuntimeError(f"OCR 引擎执行失败（退出码 {completed.returncode}）：{detail}")
-
-    stdout = completed.stdout.strip().splitlines()
-    if not stdout:
-        raise RuntimeError("PaddleOCR 没有返回识别结果")
-    return {"raw": json.loads(stdout[-1]), "output_dir": str(output_dir)}
+def _run_ppstructure(image_path: Path, source_type: str = "report", output_dir: Path | None = None) -> dict[str, Any]:
+    output_dir = output_dir or image_path.parent / f"{image_path.stem}_structure"
+    return run_resident_ocr(settings.ocr_python, "report", image_path, output_dir, {
+        "max_side": settings.ocr_max_side, "max_pixels": settings.ocr_max_image_pixels,
+        "save_engine_result": settings.ocr_save_engine_result,
+        "use_orientation": settings.ocr_use_orientation,
+        "use_unwarping": settings.ocr_use_unwarping, "use_tables": source_type != "medicine",
+    }, settings.ocr_timeout_seconds)
 
 
 def _extract_texts(page: dict[str, Any]) -> list[str]:
@@ -387,90 +276,293 @@ def _extract_report_fields(texts: list[str]) -> list[dict[str, Any]]:
     return fields
 
 
-def _extract_medicine_fields(texts: list[str]) -> list[dict[str, Any]]:
+_MEDICINE_LABELS = {
+    "药品名称": ("药品名称", "藥品名稱", "药品名", "藥品名", "中文品名", "英文品名", "drug name", "medicine name", "product name"),
+    "通用名称": ("通用名称", "通用名稱", "通用名", "generic name"),
+    "商品名称": ("商品名称", "商品名稱", "商品名", "brand name", "trade name"),
+    "规格": ("规格", "規格", "strength", "specification", "concentration"),
+    "用法用量": ("用法用量", "dosage and administration", "directions for use"),
+    "用法": ("用法", "directions"),
+    "用量": ("用量", "dosage"),
+    "有效期": ("有效期至", "有效期限", "有效期", "expiry date", "expiration date", "expiry", "expires", "exp. date", "exp date", "exp"),
+    "生产日期": ("生产日期", "生產日期", "製造日期", "制造日期", "manufacturing date", "mfg. date", "mfg date", "mfg"),
+    "批准文号": ("批准文号", "批准文號", "許可證字號", "许可证字号", "藥品許可證字號", "approval no", "approval number", "registration no", "registration number", "licence no", "license no"),
+    "生产厂家": ("生产厂家", "生產廠家", "製造廠", "制造厂", "manufacturer", "manufactured by"),
+    "生产企业": ("生产企业", "生產企業"),
+    "制造商": ("制造商", "製造商"),
+    "上市许可持有人": ("上市许可持有人", "上市許可持有人", "marketing authorisation holder", "marketing authorization holder"),
+    "委托生产企业": ("委托生产企业", "委託生產企業"),
+    "批号": ("产品批号", "產品批號", "批号", "批號", "batch number", "batch no", "lot number", "lot no", "lot"),
+}
+_MEDICINE_ALIAS = {re.sub(r"\s+", "", alias).casefold(): label
+                   for label, aliases in _MEDICINE_LABELS.items() for alias in aliases}
+_MEDICINE_LABEL_PATTERN = re.compile(
+    r"(?<![A-Za-z\u4e00-\u9fff])(?:" + "|".join(
+        re.escape(alias).replace(r"\ ", r"\s+") + (r"(?=[\s:：.]|$)" if alias.isascii() else "")
+        + (r"(?!\s+form\b)" if alias == "dosage" else "")
+        for alias in sorted((a for values in _MEDICINE_LABELS.values() for a in values), key=len, reverse=True)
+    ) + r")\.?", re.IGNORECASE,
+)
+_MEDICINE_AMOUNT = r"\d+(?:[.,]\d+)?\s*(?:mcg|mg|[μµu]g|gm|g|ml|c\.?c\.?|毫克|微克|公克|克|毫升|%)(?=$|[^A-Za-z]|[xX]\s*\d)"
+_MEDICINE_STRENGTH = re.compile(
+    rf"{_MEDICINE_AMOUNT}(?:\s*/\s*(?:{_MEDICINE_AMOUNT}|\d*\s*(?:ml|片|粒|錠|tablet|capsule)))?"
+    r"(?:\s*[×x*]\s*\d+\s*(?:片|粒|錠|袋|瓶|支|包|tablets?|capsules?)?)?", re.IGNORECASE,
+)
+_MEDICINE_CONTEXT = re.compile(
+    r"用法|用量|注意|禁忌|成分|每\s*\d|本品|含有|不良反|保存|贮藏|貯藏|生产|生產|製造|制造|印刷|送審|校[对對]|版面|地址|"
+    r"\b(?:ingredients?|contains?|each|dosage|directions?|adults?|children|take|storage|warning|manufactur\w*|pharmaceutical|laboratories|expiry|exp|gmp)\b",
+    re.IGNORECASE,
+)
+_MEDICINE_FORM = re.compile(
+    r"(?:肠溶片|腸溶片|缓释片|緩釋片|缓释錠|緩釋錠|胶囊|膠囊|颗粒|顆粒|口服液|注射液|滴眼液|浣肠液|浣腸液|软膏|軟膏|乳膏|片|錠|丸|散|液|油)$"
+)
+_MEDICINE_ENGLISH_FORM = re.compile(
+    r"\s+(?:(?:film[- ]coated|enteric[- ]coated|extended[- ]release|oral)\s+)?"
+    r"(?:tablets?|capsules?|solution|suspension|cream|ointment|powder|drops|injection)$", re.IGNORECASE,
+)
+_MEDICINE_APPROVAL = re.compile(
+    r"(?:[国國][药藥][准準]字\s*[A-Za-z]\s*\d{8}|(?:[衛卫][署部]|[內内][衛卫])[\u4e00-\u9fff]{0,8}字\s*第?\s*\d{4,8}\s*[號号]?)"
+)
+_MEDICINE_NAME_LABELS = ("药品名称", "通用名称", "商品名称")
+_MEDICINE_MULTI_MESSAGE = "检测到多个药品名称，未自动合并字段；请只拍摄一件药品并重新识别。"
+_MEDICINE_DISPLAY_NOISE = re.compile(
+    r"\b(?:pharmacy|medicine|pain|fever|faster|effective|relief|original|coated|"
+    r"sample|professional|sale|trade|mark|retard|keep|reach|children|only|brand)\b",
+    re.IGNORECASE,
+)
+
+
+def _medicine_clean_value(value: str) -> str:
+    return value.strip(" ：:;；|。!！[]【】")
+
+
+def _medicine_strength_value(value: str) -> str:
+    value = _medicine_clean_value(value)
+    value = re.sub(r"^(?:每(?:瓶|盒|支|片|粒|錠)(?:装|裝|含)?|净含量|淨含量|含量)\s*[:：]?\s*", "", value)
+    return value if _MEDICINE_STRENGTH.fullmatch(value) else ""
+
+
+def _medicine_name_candidate(value: str) -> str:
+    value = value.strip(" \"'“”‘’®™-—:：,，")
+    if (not 2 <= len(value) <= 80 or _MEDICINE_CONTEXT.search(value)
+            or _MEDICINE_LABEL_PATTERN.search(value) or _MEDICINE_STRENGTH.search(value)):
+        return ""
+    if re.match(r"(?:vnr|ndc|ean|upc|sku|gtin)\b", value, re.IGNORECASE):
+        return ""
+    if re.search(r"(?:[A-Z]{2,}[a-z]+|[a-z]+[A-Z]{2,})", value):
+        return ""
+    if re.fullmatch(r"[\u4e00-\u9fffA-Za-z0-9·（）() -]+", value):
+        if len(re.findall(r"[\u4e00-\u9fff]", value)) >= 2 and not re.search(r"[()（）]", value):
+            return value
+    if re.fullmatch(r"[A-Za-z][A-Za-z0-9'’ -]{3,79}", value):
+        if any(len(word) == 1 for word in re.findall(r"[A-Za-z]+", value)) and not re.search(r"[A-Za-z]\d", value):
+            return ""
+        if not re.fullmatch(r"(?:tablets?|capsules?|solution|suspension|cream|ointment|powder|drops|injection|net weight|net content|oral use)", value, re.IGNORECASE):
+            return value
+    return ""
+
+
+def _medicine_display_name(page: dict[str, Any] | None) -> str:
+    if not page:
+        return ""
+    ocr = page.get("overall_ocr_res", {})
+    if not isinstance(ocr, dict):
+        return ""
+    texts, scores, boxes = (ocr.get(key, []) for key in ("rec_texts", "rec_scores", "rec_boxes"))
+    if (not all(isinstance(items, list) for items in (texts, scores, boxes))
+            or not texts or not len(texts) == len(scores) == len(boxes)):
+        return ""
+    heights = []
+    candidates: dict[str, tuple[float, str]] = {}
+    for text, score, box in zip(texts, scores, boxes):
+        if (not isinstance(box, (list, tuple)) or len(box) != 4
+                or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in box)
+                or box[2] <= box[0] or box[3] <= box[1]):
+            return ""
+        height = box[3] - box[1]
+        heights.append(height)
+        if (not isinstance(text, str) or not isinstance(score, (int, float))
+                or isinstance(score, bool) or not math.isfinite(score) or not 0.95 <= score <= 1):
+            continue
+        name = _medicine_name_candidate(text)
+        if (not name or _MEDICINE_DISPLAY_NOISE.search(name)
+                or not re.fullmatch(r"[A-Z][A-Za-z'-]{3,}(?: [A-Z][A-Za-z'-]{2,})*", name)):
+            continue
+        key = name.casefold()
+        if key not in candidates or height > candidates[key][0]:
+            candidates[key] = (height, name)
+    if len(heights) < 3 or not candidates:
+        return ""
+    ordered = sorted(candidates.values(), reverse=True)
+    median = sorted(heights)[len(heights) // 2]
+    if ordered[0][0] < median * 1.4:
+        return ""
+    if len(ordered) > 1 and ordered[1][0] >= ordered[0][0] * 0.8:
+        return ""
+    # Prominence is supporting evidence, not a dictionary-based correction.
+    return ordered[0][1]
+
+
+def _extract_medicine_fields(texts: list[str], page: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    width_map = {code: code - 0xFEE0 for code in range(0xFF01, 0xFF5F)}
+    lines = [re.sub(r"\s+", " ", text.translate(width_map)).strip() for text in texts if text.strip()]
     fields: list[dict[str, Any]] = []
-    labelled_keywords = (
-        "药品名称",
-        "通用名称",
-        "商品名称",
-        "用法用量",
-        "用法",
-        "用量",
-        "规格",
-        "有效期",
-        "生产日期",
-        "批准文号",
-        "生产企业",
-        "生产厂家",
-        "上市许可持有人",
-        "委托生产企业",
-        "制造商",
-    )
+    name_strength = ""
+    conflicting_names = False
 
     def add_field(label: str, value: str) -> None:
-        value = re.sub(r"\s+", " ", value).strip(" ：:：")
-        if value and not any(item["label"] == label for item in fields):
+        nonlocal conflicting_names
+        value = _medicine_clean_value(value)
+        if label == "规格":
+            value = _medicine_strength_value(value)
+        if label in _MEDICINE_NAME_LABELS:
+            previous = next((f["value"] for f in fields if f["label"] == label), "")
+            if previous and re.sub(r"\s+", "", previous).casefold() != re.sub(r"\s+", "", value).casefold() and value:
+                conflicting_names = True
+        if re.search(r"[A-Za-z0-9\u4e00-\u9fff]", value) and not any(f["label"] == label for f in fields):
             fields.append({"label": label, "value": value, "status": "pending"})
 
-    for text in texts:
-        for keyword in labelled_keywords:
-            match = re.search(rf"{re.escape(keyword)}\s*[：:]?\s*(.+)", text)
-            if match:
-                add_field(keyword, match.group(1))
-                break
+    for index, line in enumerate(lines):
+        matches = list(_MEDICINE_LABEL_PATTERN.finditer(line))
+        for position, match in enumerate(matches):
+            alias = re.sub(r"\s+", "", match.group().rstrip(".")).casefold()
+            label = _MEDICINE_ALIAS[alias]
+            end = matches[position + 1].start() if position + 1 < len(matches) else len(line)
+            value = _medicine_clean_value(line[match.end():end])
+            from_next_line = not value and not line[:match.start()].strip("[【 ") and not _medicine_clean_value(line[match.end():])
+            if from_next_line:
+                if index + 1 < len(lines) and not _MEDICINE_LABEL_PATTERN.search(lines[index + 1]):
+                    value = lines[index + 1]
+                if label in _MEDICINE_NAME_LABELS and not _medicine_name_candidate(value):
+                    continue
+                if label in ("生产厂家", "生产企业", "制造商", "上市许可持有人", "委托生产企业") and not re.search(
+                    r"厂|廠|公司|製藥|制药|\b(?:pharma\w*|laborator\w*|ltd|limited|inc|company)\b", value, re.IGNORECASE
+                ):
+                    continue
+                if label in ("用法", "用量", "用法用量") and not re.search(
+                    r"服|口|外用|涂|塗|滴|注射|遵|參閱|参阅|\b(?:take|apply|use|see|refer|once|twice|daily)\b", value, re.IGNORECASE
+                ):
+                    continue
+            if label in ("药品名称", "通用名称", "商品名称") and value:
+                if _MEDICINE_STRENGTH.fullmatch(value) or not re.search(r"[A-Za-z\u4e00-\u9fff]", value):
+                    continue
+                strength = _MEDICINE_STRENGTH.search(value)
+                if strength and strength.start() > 0:
+                    add_field(label, value[:strength.start()])
+                    name_strength = name_strength or re.sub(r"\s+", "", strength.group())
+                    continue
+            add_field(label, value)
+    if name_strength:
+        add_field("规格", name_strength)
 
-    name_field = next((item for item in fields if item["label"] in ("药品名称", "通用名称", "商品名称")), None)
-    if name_field is None:
-        ignored = (
-            "用法",
-            "用量",
-            "规格",
-            "有效期",
-            "生产日期",
-            "批准文号",
-            "生产企业",
-            "生产厂家",
-            "上市许可持有人",
-            "委托生产企业",
-            "制造商",
-            "注意事项",
-            "禁忌",
-        )
-        strength = re.compile(r"(?<![\w.])\d+(?:[.,]\d+)?\s*(?:mg|mcg|µg|μg|g|ml|毫克|微克|克|毫升)\b", re.IGNORECASE)
-        for index, text in enumerate(texts):
-            match = strength.search(text)
-            if not match:
-                continue
-            preceding = text[:match.start()].strip(" -—:：,，") or (texts[index - 1] if index else "")
-            candidate_match = re.search(r"([\u4e00-\u9fff][\u4e00-\u9fffA-Za-z·（）()-]{1,79}|[A-Za-z][A-Za-z'-]{3,79})$", preceding.strip())
-            if candidate_match:
-                candidate = candidate_match.group(1)
-                if not any(keyword in candidate for keyword in ignored):
-                    add_field("药品名称", candidate[:80])
+    name_labels = _MEDICINE_NAME_LABELS
+    visual_name = _medicine_display_name(page)
+    form_candidates = [line for index, line in enumerate(lines)
+                  if (_MEDICINE_FORM.search(line) or _MEDICINE_ENGLISH_FORM.search(line))
+                  and _medicine_name_candidate(line)
+                  and not (index and re.search(r"成分|\bingredients?\b|\bcontains?\b", lines[index - 1], re.IGNORECASE))
+                  and (len(re.findall(r"[\u4e00-\u9fff]", line)) != 2
+                       or (index + 1 < len(lines) and _MEDICINE_STRENGTH.fullmatch(lines[index + 1])))]
+    # Detect conflicting names before applying the stricter oil-package evidence gate.
+    chinese_names = {re.sub(r"\s+", "", name) for name in form_candidates
+                     if len(re.findall(r"[\u4e00-\u9fff]", name)) >= 3}
+    form_names = [line for line in form_candidates
+                  if not line.endswith("油") or any(
+                       _medicine_strength_value(item) and not item.endswith('%')
+                       for item in lines)]
+    if len(chinese_names) > 1:
+        conflicting_names = True
+    if not any(f["label"] in name_labels for f in fields):
+        # Prefer standalone dosage-form names over ingredient amounts on busy packaging.
+        repeated_names = [line for line in lines if _medicine_name_candidate(line)
+                          and len(re.findall(r"[A-Za-z]", line)) >= 4 and lines.count(line) >= 2
+                          and re.fullmatch(r"[A-Z][a-z]+(?:[ -][A-Z][a-z]+)*", line)]
+        if form_names:
+            add_field("药品名称", max(form_names, key=lines.count))
+        elif visual_name and any(_MEDICINE_STRENGTH.search(line) or re.search(
+            r"\b(?:tablets?|capsules?|caplets?|suppositories)\b", line, re.IGNORECASE
+        ) for line in lines):
+            add_field("药品名称", visual_name)
+        elif len(set(repeated_names)) == 1:
+            add_field("药品名称", repeated_names[0])
+        else:
+            for index, line in enumerate(lines[:-2]):
+                if (_medicine_name_candidate(line)
+                        and re.fullmatch(r"[A-Z][A-Za-z0-9'-]{3,79}", line)
+                        and re.fullmatch(r"\([^()]+(?:tablets?|capsules?)\)", lines[index + 1], re.IGNORECASE)
+                        and _MEDICINE_STRENGTH.fullmatch(lines[index + 2])):
+                    add_field("药品名称", line)
                     break
-        if not any(item["label"] == "药品名称" for item in fields):
-            dosage_forms = ("肠溶片", "缓释片", "胶囊", "颗粒", "口服液", "注射液", "滴眼液", "软膏", "乳膏", "片", "丸")
-            candidate = next((text for text in texts if 2 <= len(text) <= 80
-                              and text.endswith(dosage_forms)
-                              and not any(keyword in text for keyword in ignored)), "")
-            if candidate:
-                add_field("药品名称", candidate)
+            # Complete name/strength lines outrank unrelated text preceding a bare amount.
+            ordered_lines = sorted(enumerate(lines), key=lambda pair: not bool(
+                (match := _MEDICINE_STRENGTH.search(pair[1])) and pair[1][:match.start()].strip()
+            ))
+            for index, line in ordered_lines:
+                if any(field['label'] in name_labels for field in fields):
+                    break
+                strength = _MEDICINE_STRENGTH.search(line)
+                if not strength or _MEDICINE_CONTEXT.search(line):
+                    continue
+                prefix = line[:strength.start()].strip(" -—:：,，")
+                if prefix and not _MEDICINE_STRENGTH.fullmatch(line[strength.start():]) and not re.fullmatch(
+                    r"\s+(?:tablets?|capsules?|片|粒|錠)", line[strength.end():], re.IGNORECASE
+                ):
+                    continue
+                if prefix and index and _MEDICINE_CONTEXT.search(lines[index - 1]):
+                    # A separately labelled manufacturer must not suppress a real name.
+                    previous = _MEDICINE_LABEL_PATTERN.match(lines[index - 1])
+                    previous_label = (_MEDICINE_ALIAS[re.sub(r"\s+", "", previous.group().rstrip(".")).casefold()]
+                                      if previous is not None else "")
+                    if previous_label not in ("生产厂家", "生产企业", "制造商", "上市许可持有人", "委托生产企业"):
+                        continue
+                if not prefix and _MEDICINE_STRENGTH.fullmatch(line) and index:
+                    prefix = lines[index - 1]
+                    if prefix.isascii() and not re.match(r"[A-Z]", prefix):
+                        continue
+                candidate = _medicine_name_candidate(prefix)
+                if candidate and not (not line[:strength.start()].strip() and index > 1
+                                      and _MEDICINE_CONTEXT.search(lines[index - 2])):
+                    add_field("药品名称", candidate)
+                    break
 
-    name = next((item["value"] for item in fields if item["label"] in ("药品名称", "通用名称", "商品名称")), "")
-    if name and not any(item["label"] == "规格" for item in fields):
-        for index, text in enumerate(texts):
-            if name.casefold() not in text.casefold():
+    name = next((f["value"] for f in fields if f["label"] in name_labels), "")
+    if name and not any(f["label"] == "规格" for f in fields):
+        ocr_geometry = (page or {}).get("overall_ocr_res", {})
+        geometry_present = isinstance(ocr_geometry, dict) and bool(ocr_geometry.get("rec_boxes"))
+        if geometry_present:
+            linked = associated_strength(page, name, _medicine_strength_value)
+            if linked:
+                add_field("规格", linked)
+        for index, line in enumerate(lines):
+            if geometry_present:
+                break
+            if name.casefold() not in line.casefold() or _MEDICINE_CONTEXT.search(line):
                 continue
-            suffix = text[text.casefold().find(name.casefold()) + len(name):]
-            nearby = suffix or (texts[index + 1] if index + 1 < len(texts) else "")
-            match = re.fullmatch(r"\s*(\d+(?:[.,]\d+)?\s*(?:mg|mcg|µg|μg|g|ml|毫克|微克|克|毫升))\s*", nearby, re.IGNORECASE)
-            if match:
-                add_field("规格", match.group(1).replace(" ", ""))
+            start = line.casefold().find(name.casefold()) + len(name)
+            nearby = line[start:].strip() or (lines[index + 1] if index + 1 < len(lines) else "")
+            if (not line[start:].strip() and index + 2 < len(lines)
+                    and re.fullmatch(r"\([^()]+(?:tablets?|capsules?)\)", nearby, re.IGNORECASE)):
+                nearby = lines[index + 2]
+            strength = _MEDICINE_STRENGTH.match(nearby)
+            if strength and (strength.end() == len(nearby) or re.fullmatch(
+                r"\s+(?:tablets?|capsules?|片|粒|錠)", nearby[strength.end():], re.IGNORECASE
+            )):
+                add_field("规格", re.sub(r"\s+", "", strength.group()))
                 break
 
-    if texts:
-        add_field("识别文本", " ".join(texts)[:240])
-    return fields[:10]
+    for line in lines:
+        approval = _MEDICINE_APPROVAL.search(line)
+        if approval:
+            add_field("批准文号", approval.group())
+        if (re.fullmatch(r"[A-Za-z][A-Za-z .,&'-]{3,100}(?:CO\.?\s*,?\s*LTD\.?|INC\.?|LIMITED)", line, re.IGNORECASE)
+                and re.search(r"pharma|laborator|medic", line, re.IGNORECASE)):
+            add_field("生产厂家", line)
+    if lines:
+        add_field("识别文本", " ".join(lines)[:240])
+    if conflicting_names:
+        return [{"label": "识别文本", "value": " ".join(lines)[:240], "status": "pending",
+                 "needsReview": True, "reviewReason": "multiple_medicine_names"}]
+    return fields
 
 
 class _ReportTableParser(HTMLParser):
@@ -507,11 +599,11 @@ class _ReportTableParser(HTMLParser):
 
 
 _TABLE_HEADERS = {
-    "label": {"检验项目", "检测项目", "项目名称", "指标名称", "项目"},
-    "value": {"结果", "检验结果", "检测结果", "测定值", "检测值", "结果值"},
-    "unit": {"单位", "结果单位"},
-    "reference": {"参考范围", "参考区间", "参考值", "正常范围"},
-    "flag": {"标记", "异常标记", "异常提示", "提示", "异常"},
+    "label": {"检验项目", "检测项目", "项目名称", "指标名称", "项目", "test", "testname", "analyte"},
+    "value": {"结果", "检验结果", "检测结果", "测定值", "检测值", "结果值", "result", "currentresult"},
+    "unit": {"单位", "结果单位", "unit", "units"},
+    "reference": {"参考范围", "参考区间", "参考值", "正常范围", "refinterval", "referenceinterval", "referencerange"},
+    "flag": {"标记", "异常标记", "异常提示", "提示", "异常", "flag", "flags"},
 }
 
 
@@ -527,13 +619,15 @@ def _fields_from_table_html(content: str) -> list[dict[str, Any]]:
             columns = {}
             continue
         mapped = {}
+        ambiguous = False
         for index, cell in enumerate(row):
-            header = re.sub(r"\s+", "", cell).strip("：:")
+            header = re.sub(r"\s+", "", cell).strip("：:").casefold()
             for key, aliases in _TABLE_HEADERS.items():
                 if header in aliases:
+                    ambiguous = ambiguous or key in mapped
                     mapped[key] = index
         if "label" in mapped and "value" in mapped:
-            columns = mapped
+            columns = {} if ambiguous else mapped
             continue
         if not columns or max(columns.values()) >= len(row):
             continue
@@ -546,6 +640,13 @@ def _fields_from_table_html(content: str) -> list[dict[str, Any]]:
         if not item["label"] or not _numeric_token(item["value"]):
             continue
         item["unit"] = _normalise_unit(item["unit"])
+        if item["unit"] not in ("", "1") and (
+            _numeric_token(item["unit"]) or _reference_token(item["unit"])
+            or re.search(r"\b\d{1,4}/\d{1,2}/\d{2,4}\b", item["unit"])
+        ):
+            continue
+        if re.search(r"\b\d{1,4}/\d{1,2}/\d{2,4}\b", item["reference"]):
+            continue
         if item["flag"] not in ("", "↑", "↓", "高", "低", "H", "L"):
             item["flagNeedsReview"] = True
         item["status"] = "warning" if item["flag"] else _field_status(
@@ -557,138 +658,98 @@ def _fields_from_table_html(content: str) -> list[dict[str, Any]]:
     return fields
 
 
+def _table_html_from_geometry(table: dict[str, Any]) -> str | None:
+    cells = table.get("cell_box_list")
+    ocr = table.get("table_ocr_pred")
+    if not isinstance(cells, list) or not 2 <= len(cells) <= 1000 or not isinstance(ocr, dict):
+        return None
+    texts, polygons = ocr.get("rec_texts"), ocr.get("rec_polys")
+    if not isinstance(texts, list) or not isinstance(polygons, list) or not texts or len(texts) != len(polygons) or len(texts) > 3000:
+        return None
+
+    def coordinate(value: Any) -> bool:
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+    if any(not isinstance(box, (list, tuple)) or len(box) != 4
+           or not all(coordinate(v) for v in box) or box[2] <= box[0] or box[3] <= box[1] for box in cells):
+        return None
+    rows: list[list[int]] = []
+    for index in sorted(range(len(cells)), key=lambda i: (cells[i][1] + cells[i][3]) / 2):
+        box = cells[index]
+        if rows:
+            anchor = cells[rows[-1][0]]
+            same_row = abs((box[1] + box[3] - anchor[1] - anchor[3]) / 2) <= min(box[3] - box[1], anchor[3] - anchor[1]) * 0.5
+        else:
+            same_row = False
+        if same_row:
+            rows[-1].append(index)
+        else:
+            rows.append([index])
+    rows = [sorted(row, key=lambda i: cells[i][0]) for row in rows]
+    if len(rows) < 2 or len(rows[0]) < 2 or any(len(row) != len(rows[0]) for row in rows):
+        return None
+    for row in rows:
+        if any(cells[left][2] > cells[right][0] + min(cells[left][2] - cells[left][0], cells[right][2] - cells[right][0]) * 0.15
+               for left, right in zip(row, row[1:])):
+            return None
+        for index, header_index in zip(row, rows[0]):
+            box, header = cells[index], cells[header_index]
+            if min(box[2], header[2]) - max(box[0], header[0]) < min(box[2] - box[0], header[2] - header[0]) * 0.5:
+                return None
+    assigned: dict[int, list[tuple[float, float, str]]] = {i: [] for i in range(len(cells))}
+    for text, polygon in zip(texts, polygons):
+        if not isinstance(text, str) or not isinstance(polygon, (list, tuple)) or len(polygon) != 4:
+            return None
+        if any(not isinstance(point, (list, tuple)) or len(point) != 2 or not all(coordinate(v) for v in point) for point in polygon):
+            return None
+        xs, ys = [p[0] for p in polygon], [p[1] for p in polygon]
+        if max(xs) <= min(xs) or max(ys) <= min(ys):
+            return None
+        if not text.strip():
+            continue
+        x, y = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+        matches = [i for i, b in enumerate(cells) if b[0] <= x <= b[2] and b[1] <= y <= b[3]]
+        if len(matches) != 1:
+            return None
+        assigned[matches[0]].append((y, x, text))
+    rendered_rows = []
+    for row in rows:
+        values = [escape(" ".join(t[2] for t in sorted(assigned[i]))) for i in row]
+        rendered_rows.append("<tr>" + "".join("<td>" + value + "</td>" for value in values) + "</tr>")
+    return "<table>" + "".join(rendered_rows) + "</table>"
+
+
 def _extract_table_fields(page: dict[str, Any], output_dir: str) -> list[dict[str, Any]]:
     tables = page.get("table_res_list", [])
-    contents = [table["pred_html"] for table in tables
-                if isinstance(table, dict) and isinstance(table.get("pred_html"), str)]
+    contents = []
+    for table in tables:
+        if not isinstance(table, dict):
+            continue
+        geometry_html = _table_html_from_geometry(table)
+        if geometry_html is not None and _fields_from_table_html(geometry_html):
+            contents.append(geometry_html)
+        elif isinstance(table.get("pred_html"), str):
+            contents.append(table["pred_html"])
     if not contents:
         contents = [path.read_text(encoding="utf-8")
                     for path in sorted(Path(output_dir).rglob("*.html"))]
     return [field for content in contents for field in _fields_from_table_html(content)][:100]
 
 
-def _run_text_ocr(image_path: Path) -> dict[str, Any]:
-    script = textwrap.dedent(
-        """
-        import json
-        import sys
-        from pathlib import Path
-
-        import cv2
-        import numpy as np
-        from PIL import Image, UnidentifiedImageError
-        from paddleocr import PaddleOCR
-
-        image_path = Path(sys.argv[1])
-        output_dir = Path(sys.argv[2])
-        output_dir.mkdir(parents=True, exist_ok=True)
-        max_pixels = int(sys.argv[5])
-        try:
-            with Image.open(image_path) as source:
-                width, height = source.size
-                if width * height > max_pixels:
-                    raise ValueError(f'图片像素数超过上限 {max_pixels}: {width}x{height}')
-        except UnidentifiedImageError:
-            pass
-
-        cv2.setNumThreads(1)
-        image = cv2.imread(str(image_path))
-        if image is None:
-            raise ValueError(f'图片读取失败: {image_path}')
-
-        height, width = image.shape[:2]
-        max_side = int(sys.argv[3])
-        scale = min(2.0, max_side / max(height, width))
-        if abs(scale - 1.0) > 0.01:
-            interpolation = cv2.INTER_CUBIC if scale > 1 else cv2.INTER_AREA
-            image = cv2.resize(image, None, fx=scale, fy=scale, interpolation=interpolation)
-        lab = cv2.cvtColor(image, cv2.COLOR_BGR2LAB)
-        lightness, a_channel, b_channel = cv2.split(lab)
-        clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
-        image = cv2.cvtColor(cv2.merge((clahe.apply(lightness), a_channel, b_channel)), cv2.COLOR_LAB2BGR)
-
-        engine = PaddleOCR(
-            lang='ch',
-            ocr_version='PP-OCRv5',
-            text_detection_model_name='PP-OCRv5_mobile_det',
-            text_recognition_model_name='PP-OCRv5_mobile_rec',
-            use_doc_orientation_classify=False,
-            use_doc_unwarping=False,
-            use_textline_orientation=False,
-        )
-        predictions = engine.predict(
-            image,
-            use_doc_orientation_classify=False,
-            use_doc_unwarping=False,
-            use_textline_orientation=False,
-        )
-        pages = []
-        for prediction in predictions or []:
-            data = prediction.json if hasattr(prediction, 'json') else prediction
-            if callable(data):
-                data = data()
-            if isinstance(data, str):
-                data = json.loads(data)
-            data = data.get('res', data) if isinstance(data, dict) else {}
-            texts = data.get('rec_texts', [])
-            scores = data.get('rec_scores', [])
-            raw_boxes = data.get('rec_boxes', data.get('rec_polys', []))
-            boxes = []
-            for raw_box in raw_boxes:
-                points = np.asarray(raw_box).reshape(-1, 2)
-                if points.size < 4:
-                    continue
-                boxes.append([
-                    float(points[:, 0].min()), float(points[:, 1].min()),
-                    float(points[:, 0].max()), float(points[:, 1].max()),
-                ])
-            pages.append({
-                'width': int(data.get('img_width', image.shape[1])),
-                'height': int(data.get('img_height', image.shape[0])),
-                'overall_ocr_res': {
-                    'rec_texts': texts,
-                    'rec_scores': scores,
-                    'rec_boxes': boxes if len(boxes) == len(texts) else [],
-                },
-            })
-
-        serializable = json.loads(json.dumps(pages, ensure_ascii=False, default=lambda value: value.tolist() if hasattr(value, 'tolist') else str(value)))
-        if sys.argv[4] == '1':
-            (output_dir / 'engine.json').write_text(json.dumps(serializable, ensure_ascii=False), encoding='utf-8')
-        print(json.dumps(serializable, ensure_ascii=False))
-        """
-    )
-    output_dir = image_path.parent / f"{image_path.stem}_ocr"
-    with tempfile.NamedTemporaryFile("w", suffix=".py", encoding="utf-8", delete=False) as script_file:
-        script_file.write(script)
-        script_path = Path(script_file.name)
-
-    try:
-        completed = subprocess.run(
-            [settings.ocr_python, str(script_path), str(image_path), str(output_dir),
-             str(settings.ocr_max_side), "1" if settings.ocr_save_engine_result else "0",
-             str(settings.ocr_max_image_pixels)],
-            capture_output=True,
-            text=True,
-            timeout=settings.ocr_medicine_timeout_seconds,
-            check=False,
-        )
-    finally:
-        script_path.unlink(missing_ok=True)
-
-    if completed.returncode != 0:
-        error_output = (completed.stderr or completed.stdout or "").strip()
-        detail = error_output[-2000:] if error_output else "无错误输出"
-        raise RuntimeError(f"PaddleOCR 文本识别失败（退出码 {completed.returncode}）：{detail}")
-
-    stdout = completed.stdout.strip().splitlines()
-    if not stdout:
-        raise RuntimeError("PaddleOCR 没有返回文本识别结果")
-    return {"raw": json.loads(stdout[-1]), "output_dir": str(output_dir)}
+def _run_text_ocr(image_path: Path, output_dir: Path | None = None) -> dict[str, Any]:
+    output_dir = output_dir or image_path.parent / f"{image_path.stem}_ocr"
+    return run_resident_ocr(settings.ocr_python, "medicine", image_path, output_dir, {
+        "max_side": settings.ocr_max_side, "max_pixels": settings.ocr_max_image_pixels,
+        "save_engine_result": settings.ocr_save_engine_result,
+        "use_orientation": settings.ocr_medicine_use_orientation,
+        "crop_model": settings.ocr_medicine_crop_model,
+    }, settings.ocr_medicine_timeout_seconds)
 
 
-def _scan_image_path(image_path: Path, original_filename: str = "", source_type: str = "report") -> dict[str, Any]:
-    result = _run_text_ocr(image_path) if source_type == "medicine" else _run_ppstructure(image_path)
+def _scan_image_path(image_path: Path, original_filename: str = "", source_type: str = "report",
+                     output_dir: Path | None = None) -> dict[str, Any]:
+    runner = _run_text_ocr if source_type == "medicine" else _run_ppstructure
+    result = runner(image_path) if output_dir is None else runner(image_path, output_dir=output_dir)
     pages = result["raw"]
     page = pages[0] if pages else {}
     texts = _extract_texts(page)
@@ -696,7 +757,21 @@ def _scan_image_path(image_path: Path, original_filename: str = "", source_type:
     boxes = _extract_layout_boxes(page)
     table_scores = [box["score"] for box in boxes if box["label"] == "table"]
     if source_type == "medicine":
-        fields = _extract_medicine_fields(texts)
+        extracted = _extract_medicine_fields(texts, page)
+        medicine_conflict = any(field.get("reviewReason") == "multiple_medicine_names" for field in extracted)
+        selected_name = next((field for label in ("通用名称", "药品名称", "商品名称")
+                              for field in extracted if field.get("label") == label), None)
+        fields = ([{"label": "药品名称", "value": selected_name["value"], "status": "pending"}]
+                  if selected_name is not None and not medicine_conflict else [])
+        if fields:
+            for output_label, aliases in (
+                ("规格", ("规格",)),
+                ("生产厂家", ("生产企业", "生产厂家", "制造商", "委托生产企业")),
+            ):
+                candidate = next((field for label in aliases for field in extracted
+                                  if field.get("label") == label and str(field.get("value", "")).strip()), None)
+                if candidate is not None:
+                    fields.append({"label": output_label, "value": candidate["value"], "status": "pending"})
     else:
         fields = _extract_table_fields(page, result["output_dir"])
         text_fields = _extract_report_fields(texts)
@@ -723,12 +798,13 @@ def _scan_image_path(image_path: Path, original_filename: str = "", source_type:
 
     if source_type != "medicine":
         _normalise_generated_html(result["output_dir"])
-    return {
+    response = {
         "id": image_path.stem,
         "sourceType": source_type,
         "confidence": confidence,
         "fields": fields,
         "texts": texts,
+        "localRecognition": page.get("localRecognition", []) if source_type == "medicine" else [],
         "layout": boxes,
         "ocrScores": [round(score, 3) for score in ocr_scores[:200]],
         "page": {
@@ -740,11 +816,16 @@ def _scan_image_path(image_path: Path, original_filename: str = "", source_type:
         "storedFile": str(image_path),
         "outputDir": result["output_dir"],
         "message": (
-            "PaddleOCR 纯文本识别完成，请核对后再入库。"
-            if source_type == "medicine"
-            else "PaddleOCR PPStructureV3 识别完成，请核对后再入库。"
+            _MEDICINE_MULTI_MESSAGE if source_type == "medicine" and medicine_conflict
+            else (("已提取药名及可识别的规格、厂家候选，请对照药盒核对；缺失项及其他信息请手动填写。" if fields
+                   else "未能可靠提取药盒药名，请单独拍摄药盒正面或手动填写。") if source_type == "medicine"
+                  else "PaddleOCR PPStructureV3 识别完成，请核对后再入库。")
         ),
     }
+    if source_type == "medicine":
+        response.update(extractionScope="medicine_identity", needsReview=True,
+                        reviewReason="multiple_medicine_names" if medicine_conflict else ("" if fields else "name_not_found"))
+    return response
 
 
 def scan_upload(file: UploadFile, source_type: str = "report") -> dict[str, Any]:
@@ -752,93 +833,278 @@ def scan_upload(file: UploadFile, source_type: str = "report") -> dict[str, Any]
     return _scan_image_path(image_path, file.filename or image_path.name, source_type)
 
 
-def _utc_now() -> str:
-    return datetime.utcnow().isoformat(timespec="seconds") + "Z"
+def _db_now(session: Session) -> datetime:
+    clock = func.utc_timestamp() if session.get_bind().dialect.name == "mysql" else func.current_timestamp()
+    return session.scalar(select(clock))
 
 
-def _update_job(job_id: str, **changes: Any) -> None:
-    with OCR_JOBS_LOCK:
-        OCR_JOBS[job_id].update(changes)
+def _db_iso(value: datetime | None) -> str | None:
+    if value is None:
+        return None
+    return value.replace(tzinfo=timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
-def _prune_ocr_jobs() -> None:
-    with OCR_JOBS_LOCK:
-        completed = [
-            job_id for job_id, job in OCR_JOBS.items()
-            if job.get("status") in {"succeeded", "failed"}
-        ]
-        excess = max(0, len(OCR_JOBS) - MAX_RETAINED_OCR_JOBS + 1)
-        for job_id in completed[:excess]:
-            OCR_JOBS.pop(job_id, None)
+@contextmanager
+def _queue_transaction():
+    from app.db.session import SessionLocal
+    with SessionLocal.begin() as session:
+        # SQLite ignores FOR UPDATE; take its writer lock before reading capacity or leases.
+        if session.get_bind().dialect.name == "sqlite":
+            session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+            if session.get(OcrQueueLockORM, 1) is None:
+                session.add(OcrQueueLockORM(id=1))
+                session.flush()
+        else:
+            if session.get(OcrQueueLockORM, 1, with_for_update=True) is None:
+                raise RuntimeError("OCR queue lock is missing; run the database migrations")
+            session.execute(select(OcrQueueLockORM.id).where(OcrQueueLockORM.id == 1).with_for_update())
+        yield session
 
 
-def _run_scan_job(job_id: str, image_path: Path, original_filename: str, source_type: str) -> None:
+def _public_job(job: OcrJobORM) -> dict[str, Any]:
+    payload = {
+        "jobId": job.id,
+        "status": job.status,
+        "sourceType": job.source_type,
+        "createdAt": _db_iso(job.created_at),
+        "startedAt": _db_iso(job.started_at),
+        "completedAt": _db_iso(job.completed_at),
+        "message": {
+            "queued": "OCR 任务已创建",
+            "processing": "OCR 识别中",
+            "succeeded": "OCR 识别完成",
+            "failed": "OCR 识别失败",
+        }.get(job.status, "OCR 任务状态未知"),
+    }
+    if job.result_json:
+        payload["result"] = json.loads(job.result_json)
+    if job.error:
+        payload["error"] = job.error
+    return payload
+
+
+def _queue_capacity_available(session: Session) -> bool:
+    active = session.scalar(select(func.count()).select_from(OcrJobORM).where(
+        OcrJobORM.status.in_(("queued", "processing"))))
+    return active < settings.ocr_max_pending_jobs
+
+
+def _prune_ocr_jobs_db(session: Session) -> None:
+    session.flush()
+    terminal = OcrJobORM.status.in_(("succeeded", "failed"))
+    session.execute(delete(OcrJobORM).where(terminal,
+                    OcrJobORM.completed_at <= _db_now(session) - OCR_JOB_RETENTION))
+    while old_ids := list(session.scalars(select(OcrJobORM.id).where(terminal)
+                            .order_by(OcrJobORM.completed_at.desc(), OcrJobORM.id.desc())
+                            .offset(MAX_RETAINED_OCR_JOBS).limit(MAX_RETAINED_OCR_JOBS))):
+        session.execute(delete(OcrJobORM).where(OcrJobORM.id.in_(old_ids)))
+
+
+def _claim_next_job() -> dict[str, Any] | None:
+    with _queue_transaction() as session:
+        now = _db_now(session)
+        processing = OcrJobORM.status == "processing"
+        active = session.scalar(select(func.count()).select_from(OcrJobORM).where(
+            processing, OcrJobORM.lease_until > now))
+        if active >= settings.ocr_max_pending_jobs:
+            return None
+        session.execute(delete(OcrJobORM).where(
+            OcrJobORM.status.in_(("succeeded", "failed")),
+            OcrJobORM.completed_at <= now - OCR_JOB_RETENTION))
+        expired = and_(processing, or_(OcrJobORM.lease_until <= now, OcrJobORM.lease_until.is_(None)))
+        exhausted = list(session.scalars(select(OcrJobORM).where(expired, OcrJobORM.attempts >= MAX_OCR_ATTEMPTS)))
+        for job in exhausted:
+            job.status = "failed"
+            job.error = "OCR 任务多次中断，请重新上传"
+            job.completed_at = now
+            job.lease_until = None
+            job.lease_token = ""
+        session.flush()
+        job = session.scalar(select(OcrJobORM).where(or_(OcrJobORM.status == "queued", expired))
+                             .order_by(OcrJobORM.created_at, OcrJobORM.id).limit(1))
+        if job is None:
+            return None
+        asset = session.get(UploadAssetORM, job.image_filename)
+        if asset is None:
+            job.status = "failed"
+            job.error = "OCR 上传资产不存在"
+            job.completed_at = now
+            job.lease_until = None
+            job.lease_token = ""
+            return None
+        token = uuid.uuid4().hex
+        timeout = settings.ocr_medicine_timeout_seconds if job.source_type == "medicine" else settings.ocr_timeout_seconds
+        job.status = "processing"
+        job.started_at = now
+        job.lease_until = now + timedelta(seconds=timeout + 60)
+        job.lease_token = token
+        job.attempts += 1
+        return {"id": job.id, "token": token, "image_path": job.image_filename,
+                "original_filename": job.original_filename, "source_type": job.source_type}
+
+
+def _finish_claimed_job(claim: dict[str, Any], result_json: str = "", error: str = "") -> bool:
+    with _queue_transaction() as session:
+        now = _db_now(session)
+        job = session.scalar(select(OcrJobORM).where(
+            OcrJobORM.id == claim["id"], OcrJobORM.lease_token == claim["token"],
+            OcrJobORM.status == "processing", OcrJobORM.lease_until > now))
+        if job is None:
+            logger.warning("Discarding stale OCR result for job %s", claim["id"])
+            return False
+        job.completed_at = now
+        job.lease_until = None
+        job.lease_token = ""
+        if error:
+            job.status = "failed"
+            job.error = error[:255]
+        else:
+            job.status = "succeeded"
+            job.result_json = result_json
+            job.error = ""
+        _prune_ocr_jobs_db(session)
+    return True
+
+
+def _release_claim(claim: dict[str, Any]) -> None:
+    with _queue_transaction() as session:
+        job = session.scalar(select(OcrJobORM).where(
+            OcrJobORM.id == claim["id"], OcrJobORM.lease_token == claim["token"],
+            OcrJobORM.status == "processing"))
+        if job is not None:
+            job.status = "queued"
+            job.lease_token = ""
+            job.lease_until = None
+            job.attempts -= 1
+
+
+def _run_persisted_job(claim: dict[str, Any]) -> None:
+    image_path = Path(settings.ocr_output_dir) / claim["image_path"]
+    output_dir = image_path.parent / f"{image_path.stem}_{claim['token']}"
+    error = ""
+    result_json = ""
     try:
-        _update_job(job_id, status="processing", startedAt=_utc_now(), message="OCR 识别中")
-        result = _scan_image_path(image_path, original_filename, source_type)
+        result = _scan_image_path(image_path, claim["original_filename"], claim["source_type"], output_dir=output_dir)
         result["storedFile"] = f"{settings.api_prefix}/upload/assets/{image_path.name}"
         result["outputDir"] = ""
-    except Exception as exc:
-        _update_job(job_id, status="failed", error=str(exc), completedAt=_utc_now(), message="OCR 识别失败")
-    else:
-        _update_job(job_id, status="succeeded", result=result, completedAt=_utc_now(), message="OCR 识别完成")
+        result_json = json.dumps(result, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        if len(result_json.encode("utf-8")) > MAX_OCR_RESULT_BYTES:
+            raise ValueError("OCR result exceeds the persistence size limit")
+    except Exception:
+        logger.exception("OCR job %s failed", claim["id"])
+        error = "OCR 识别失败，请重新上传或手动填写"
     finally:
-        OCR_JOB_SLOTS.release()
+        try:
+            shutil.rmtree(output_dir)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            logger.warning("Could not remove temporary OCR output for job %s", claim["id"], exc_info=True)
+    if OCR_WORKER_STOP.is_set():
+        _release_claim(claim)
+    else:
+        _finish_claimed_job(claim, result_json, error)
 
 
-def submit_scan_job(file: UploadFile, source_type: str = "report", owner_id: str = "") -> dict[str, Any]:
-    if not OCR_JOB_SLOTS.acquire(blocking=False):
-        raise OcrCapacityError("OCR 正在处理其他任务，请稍后重试")
+def _job_dispatch_loop() -> None:
+    last_pruned = time.monotonic()
+    while not OCR_WORKER_STOP.is_set():
+        try:
+            if time.monotonic() - last_pruned >= 60:
+                with _queue_transaction() as session:
+                    _prune_ocr_jobs_db(session)
+                last_pruned = time.monotonic()
+            claim = _claim_next_job()
+            if claim is None:
+                OCR_WORKER_STOP.wait(0.5)
+            elif OCR_WORKER_STOP.is_set():
+                _release_claim(claim)
+            else:
+                _run_persisted_job(claim)
+        except SQLAlchemyError:
+            logger.exception("OCR queue database operation failed; leases will recover unfinished jobs")
+            OCR_WORKER_STOP.wait(2)
+
+
+def start_scan_job_worker() -> None:
+    global OCR_WORKER_THREAD
+    with OCR_WORKER_LOCK:
+        if OCR_WORKER_THREAD is not None and OCR_WORKER_THREAD.is_alive():
+            if OCR_WORKER_STOP.is_set():
+                raise RuntimeError("Previous OCR queue worker is still stopping")
+            return
+        with _queue_transaction() as session:
+            _prune_ocr_jobs_db(session)
+        OCR_WORKER_STOP.clear()
+        OCR_WORKER_THREAD = Thread(target=_job_dispatch_loop, name="ocr-queue", daemon=True)
+        OCR_WORKER_THREAD.start()
+
+
+def shutdown_scan_job_worker() -> None:
+    global OCR_WORKER_THREAD
+    from app.services.ocr_process import shutdown_ocr_workers
+    with OCR_WORKER_LOCK:
+        thread = OCR_WORKER_THREAD
+        OCR_WORKER_STOP.set()
+        shutdown_ocr_workers()
+        if thread is not None:
+            thread.join(timeout=10)
+            if thread.is_alive():
+                raise RuntimeError("OCR queue worker did not stop within 10 seconds")
+        OCR_WORKER_THREAD = None
+
+
+def submit_scan_job(file: UploadFile | None, source_type: str = "report", owner_id: str = "") -> dict[str, Any]:
     if not owner_id:
-        OCR_JOB_SLOTS.release()
         raise ValueError("OCR 上传需要已登录用户")
+    if source_type not in {"report", "medicine"}:
+        raise ValueError("不支持的 OCR 图片类型")
+    scope = CURRENT_MEMBER.get()
+    if scope is not None and scope.owner_id != owner_id:
+        raise PermissionError("Account does not match selected member")
+    member_id = scope.member_id if scope is not None else self_member_id(owner_id)
+    if file is not None and len(file.filename or "") > 255:
+        raise ValueError("图片文件名过长")
+    with _queue_transaction() as session:
+        if not _queue_capacity_available(session):
+            raise OcrCapacityError("OCR 正在处理其他任务，请稍后重试")
     image_path = None
     try:
         image_path = _save_upload(file)
-        from app.db.models import UploadAssetORM
-        from app.db.session import SessionLocal
-        with SessionLocal() as session:
+        job_id = uuid.uuid4().hex
+        with _queue_transaction() as session:
+            if not _queue_capacity_available(session):
+                raise OcrCapacityError("OCR 正在处理其他任务，请稍后重试")
             session.add(UploadAssetORM(
                 id=image_path.name, owner_id=owner_id, filename=image_path.name,
                 url=f"{settings.api_prefix}/upload/assets/{image_path.name}",
                 size=image_path.stat().st_size, content_type="image/jpeg" if image_path.suffix.lower() in {".jpg", ".jpeg"} else f"image/{image_path.suffix.lstrip('.')}",
             ))
-            session.commit()
+            session.flush()
+            job = OcrJobORM(id=job_id, owner_id=owner_id, member_id=member_id,
+                                  source_type=source_type, image_filename=image_path.name,
+                                  original_filename=file.filename or image_path.name, status="queued",
+                                  created_at=_db_now(session), lease_token="", attempts=0, result_json="", error="")
+            session.add(job)
+            response = _public_job(job)
     except Exception:
         if image_path is not None:
             image_path.unlink(missing_ok=True)
-        OCR_JOB_SLOTS.release()
         raise
-
-    job_id = uuid.uuid4().hex
-    job = {
-        "_owner_id": owner_id,
-        "jobId": job_id,
-        "status": "queued",
-        "sourceType": source_type,
-        "createdAt": _utc_now(),
-        "message": "OCR 任务已创建",
-    }
-    _prune_ocr_jobs()
-    with OCR_JOBS_LOCK:
-        OCR_JOBS[job_id] = job
-    try:
-        OCR_EXECUTOR.submit(_run_scan_job, job_id, image_path, file.filename or image_path.name, source_type)
-    except Exception:
-        with OCR_JOBS_LOCK:
-            OCR_JOBS.pop(job_id, None)
-        image_path.unlink(missing_ok=True)
-        OCR_JOB_SLOTS.release()
-        raise
-    return {key: value for key, value in job.items() if not key.startswith("_")}
+    return response
 
 
-def get_scan_job(job_id: str, owner_id: str | None = None) -> dict[str, Any]:
-    with OCR_JOBS_LOCK:
-        job = OCR_JOBS.get(job_id)
-        if job is None or (owner_id is not None and job.get("_owner_id") != owner_id):
+def get_scan_job(job_id: str, owner_id: str) -> dict[str, Any]:
+    from app.db.session import SessionLocal
+    scope = CURRENT_MEMBER.get()
+    member_id = scope.member_id if scope is not None else self_member_id(owner_id)
+    with SessionLocal() as session:
+        job = session.scalar(select(OcrJobORM).where(OcrJobORM.id == job_id,
+                             OcrJobORM.owner_id == owner_id, OcrJobORM.member_id == member_id))
+        if (not owner_id or scope is not None and scope.owner_id != owner_id or job is None
+                or job.completed_at is not None and job.completed_at <= _db_now(session) - OCR_JOB_RETENTION):
             raise KeyError(job_id)
-        return {key: value for key, value in job.items() if not key.startswith("_")}
+        return _public_job(job)
 
 
 def _field_value(fields: list[dict[str, Any]], labels: tuple[str, ...]) -> str:
@@ -893,6 +1159,8 @@ def confirm_ocr_result(payload: OcrConfirmRequest, owner_id: str = "") -> OcrCon
     if not payload.fields and not payload.texts:
         raise ValueError("没有可确认的 OCR 结果")
     if source_type == "medicine":
+        if payload.review_reason == "multiple_medicine_names" or any(field.get("reviewReason") == "multiple_medicine_names" for field in payload.fields):
+            raise ValueError(_MEDICINE_MULTI_MESSAGE)
         joined_text = " ".join(payload.texts)
         name = _field_value(payload.fields, ("药品名称", "通用名称", "商品名称"))
         if not name:
@@ -903,9 +1171,10 @@ def confirm_ocr_result(payload: OcrConfirmRequest, owner_id: str = "") -> OcrCon
         medicine = medicine_management.create_medicine(
             owner_id, Medicine(
                 name=name[:80],
-                dose=_field_value(payload.fields, ("用法用量", "用法", "用量", "规格")),
+                dose=_field_value(payload.fields, ("用法用量", "用法", "用量")),
                 specification=_field_value(payload.fields, ("规格",)),
-                manufacturer=_field_value(payload.fields, ("生产企业", "生产厂家", "上市许可持有人", "制造商")),
+                batch_number=_field_value(payload.fields, ("批号", "产品批号")),
+                manufacturer=_field_value(payload.fields, ("生产企业", "生产厂家", "上市许可持有人", "委托生产企业", "制造商")),
                 approval_number=_field_value(payload.fields, ("批准文号",)),
                 stock=0,
                 expire=_field_value(payload.fields, ("有效期",)),

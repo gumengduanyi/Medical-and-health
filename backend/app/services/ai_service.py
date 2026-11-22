@@ -1,5 +1,6 @@
 from app.schemas.models import ChatResponse
 from app.services.rag_service import generate_health_reply as rag_generate_health_reply
+from app.services.ai_orchestrator import reply
 
 
 def generate_health_reply(
@@ -8,7 +9,7 @@ def generate_health_reply(
     owner_id: str | None = None,
     history: list[dict[str, str]] | None = None,
 ) -> ChatResponse:
-    return rag_generate_health_reply(message, context=context, owner_id=owner_id, history=history)
+    return reply(message, context=context, owner_id=owner_id, history=history, document_reply=rag_generate_health_reply)
 
 
 def get_daily_advice(owner_id: str) -> list[str]:

@@ -4,7 +4,7 @@ import json
 import re
 from html.parser import HTMLParser
 from io import BytesIO
-from urllib import error, request
+from urllib import error, parse, request
 
 from app.core.config import settings
 from app.services.leaflet_parser import HEADING_END, HEADING_START, _filter_target_sections, _normalise_text, _split_sections
@@ -39,9 +39,15 @@ class _VisibleTextParser(HTMLParser):
         self._skip_stack: list[str] = []
         self.title = ""
         self._in_title = False
+        self.leaflet_pdfs: list[str] = []
 
     def handle_starttag(self, tag: str, _attrs) -> None:
         tag = tag.lower()
+        attrs = dict(_attrs)
+        if (tag == "a" and self._skip_depth == 0
+                and attrs.get("data-evt") == "pilDownload"
+                and re.fullmatch(r"/emc/files/pil\.\d+\.pdf", attrs.get("href") or "")):
+            self.leaflet_pdfs.append(attrs["href"])
         if tag in self._SKIP_TAGS:
             self._skip_depth += 1
             self._skip_stack.append(tag)
@@ -104,7 +110,9 @@ def _extract_pdf(content: bytes) -> tuple[str, str]:
     return _normalise_text(text[:MAX_SOURCE_TEXT_CHARS]), "PDF 说明书"
 
 
-def read_allowlisted_source(url: str) -> dict:
+def read_allowlisted_source(url: str, *, _follow_pdf: bool = True) -> dict:
+    from app.services.ai_planner import check_budget
+    timeout = check_budget(timeout=settings.web_search_timeout_seconds + 8)
     if not is_allowlisted_source_url(url):
         raise ValueError("来源地址不在允许的企业/监管域名范围内")
 
@@ -113,7 +121,7 @@ def read_allowlisted_source(url: str) -> dict:
         "User-Agent": "HealthAssistant/1.0",
     })
     try:
-        with _SAFE_OPENER.open(req, timeout=settings.web_search_timeout_seconds + 8) as response:
+        with _SAFE_OPENER.open(req, timeout=timeout) as response:
             final_url = response.geturl()
             if not is_allowlisted_source_url(final_url):
                 raise ValueError("来源重定向到未允许的域名，已停止读取")
@@ -137,6 +145,21 @@ def read_allowlisted_source(url: str) -> dict:
         content_type = "application/pdf"
     elif content_type in {"text/html", "application/xhtml+xml"}:
         text, title = _extract_html(content, response.headers.get("Content-Type", "text/html"))
+        if (_follow_pdf and not extract_target_sections(text)
+                and parse.urlsplit(final_url).hostname == "www.medicines.org.uk"):
+            parser = _VisibleTextParser()
+            parser.feed(content.decode("utf-8", errors="replace"))
+            targets = list(dict.fromkeys(parser.leaflet_pdfs))
+            if len(targets) == 1:
+                target = parse.urljoin(final_url, targets[0])
+                if (is_allowlisted_source_url(target)
+                        and parse.urlsplit(target).hostname == parse.urlsplit(final_url).hostname):
+                    pdf = read_allowlisted_source(target, _follow_pdf=False)
+                    if parse.urlsplit(pdf["url"]).hostname != parse.urlsplit(final_url).hostname:
+                        raise ValueError("说明书 PDF 跳转到其他来源，无法关联原产品身份")
+                    pdf["identity_title"] = title
+                    pdf["title"] = title or pdf["title"]
+                    return pdf
     else:
         raise ValueError("当前仅支持读取 HTML 页面或 PDF 说明书")
     if len(text.strip()) < 80:
@@ -199,8 +222,10 @@ def summarize_target_sections(sections: dict[str, str]) -> dict[str, str]:
         headers={"Content-Type": "application/json"},
         method="POST",
     )
+    from app.services.ai_planner import check_budget
+    timeout = check_budget(timeout=90)
     try:
-        with _LOCAL_OPENER.open(req, timeout=90) as response:
+        with _LOCAL_OPENER.open(req, timeout=timeout) as response:
             result = json.loads(response.read().decode("utf-8"))
         parsed = json.loads(result.get("message", {}).get("content", "{}"))
         summaries = {}

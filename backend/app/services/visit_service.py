@@ -2,6 +2,7 @@ from uuid import uuid4
 
 from app.db.models import VisitRecordORM
 from app.db.session import SessionLocal
+from app.repositories.visit_repository import VisitRepository
 from app.schemas.models import VisitRecord, VisitRecordWrite
 
 
@@ -22,15 +23,13 @@ def _to_schema(row: VisitRecordORM) -> VisitRecord:
 
 def list_visits(owner_id: str) -> list[VisitRecord]:
     with SessionLocal() as session:
-        rows = session.query(VisitRecordORM).filter_by(owner_id=owner_id).order_by(
-            VisitRecordORM.visit_date.desc(), VisitRecordORM.id.desc()
-        ).all()
+        rows = VisitRepository(session).list_owned(owner_id)
         return [_to_schema(row) for row in rows]
 
 
 def get_visit(visit_id: str, owner_id: str) -> VisitRecord | None:
     with SessionLocal() as session:
-        row = session.query(VisitRecordORM).filter_by(id=visit_id, owner_id=owner_id).first()
+        row = VisitRepository(session).get_owned(owner_id, visit_id)
         return _to_schema(row) if row else None
 
 
@@ -45,7 +44,7 @@ def create_visit(payload: VisitRecordWrite, owner_id: str) -> VisitRecord:
 
 def update_visit(visit_id: str, payload: VisitRecordWrite, owner_id: str) -> VisitRecord | None:
     with SessionLocal() as session:
-        row = session.query(VisitRecordORM).filter_by(id=visit_id, owner_id=owner_id).first()
+        row = VisitRepository(session).get_owned(owner_id, visit_id, lock=True)
         if row is None:
             return None
         for key, value in payload.model_dump().items():
@@ -57,7 +56,7 @@ def update_visit(visit_id: str, payload: VisitRecordWrite, owner_id: str) -> Vis
 
 def delete_visit(visit_id: str, owner_id: str) -> bool:
     with SessionLocal() as session:
-        row = session.query(VisitRecordORM).filter_by(id=visit_id, owner_id=owner_id).first()
+        row = VisitRepository(session).get_owned(owner_id, visit_id, lock=True)
         if row is None:
             return False
         session.delete(row)

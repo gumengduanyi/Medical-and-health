@@ -6,11 +6,21 @@ const path = require('node:path')
 function load(file, deps = {}) {
   const source = fs.readFileSync(path.join(__dirname, '..', file), 'utf8')
   const script = source.match(/<script>([\s\S]*?)<\/script>/)[1].replace(/^import .*$/gm, '').replace('export default', 'module.exports =')
-  const ctx = { module: { exports: {} }, uni: {}, FloatingAction: {}, setTimeout, ...deps }
+  const mixinSource = fs.readFileSync(path.join(__dirname, '../mixins/leafletUsage.js'), 'utf8')
+    .replace(/^import .*$/gm, '').replace('export default', 'module.exports =')
+  const mixinContext = { module: { exports: {} },
+    discoverLeaflet: deps.discoverLeaflet || (async () => ({ source_links: [] })),
+    previewLeafletSourceApi: deps.previewLeafletSourceApi || (async () => { throw new Error('No test source reader configured') }) }
+  vm.runInNewContext(mixinSource, mixinContext)
+  const ctx = { module: { exports: {} }, uni: {}, FloatingAction: {}, OcrRegionCandidates: {}, LeafletUsageFallback: {},
+    leafletUsage: mixinContext.module.exports, setTimeout, ...deps }
   vm.runInNewContext(script, ctx)
   const def = ctx.module.exports
-  const instance = { ...def.data(), ...def.methods }
-  for (const [name, getter] of Object.entries(def.computed || {})) Object.defineProperty(instance, name, { get: () => getter.call(instance) })
+  const definitions = [...(def.mixins || []), def]
+  const instance = {}
+  for (const item of definitions) Object.assign(instance, item.data?.call(instance) || {}, item.methods || {})
+  const computed = Object.assign({}, ...definitions.map(item => item.computed || {}))
+  for (const [name, getter] of Object.entries(computed)) Object.defineProperty(instance, name, { get: () => getter.call(instance) })
   return instance
 }
 const cabinet = 'pages/medication/medication.vue'
@@ -155,7 +165,7 @@ test('new batch entry uses batch endpoint and preserves identity fields', () => 
   assert.match(detailSource, /batchOf=/)
 })
 
-test('medicine scan fills blank form fields while keeping quantity and unit editable', async () => {
+test('medicine scan fills identity fields and leaves other fields for manual entry', async () => {
   let finishScan
   const scanFinished = new Promise(resolve => { finishScan = resolve })
   const x = load(form, {
@@ -163,6 +173,7 @@ test('medicine scan fills blank form fields while keeping quantity and unit edit
       fields: [
         { label: '药品名称', value: '测试药' },
         { label: '规格', value: '10mg' },
+        { label: '生产厂家', value: '测试药厂' },
         { label: '有效期', value: '2027-12-10' }
       ],
       confidence: 0.92,
@@ -189,9 +200,200 @@ test('medicine scan fills blank form fields while keeping quantity and unit edit
   assert.equal(x.medicine.name, '测试药')
   assert.equal(x.medicine.imagePath, '/uploads/box.png')
   assert.equal(x.medicine.specification, '10mg')
-  assert.equal(x.medicine.expire, '2027-12-10')
+  assert.equal(x.medicine.manufacturer, '测试药厂')
+  assert.equal(x.medicine.expire, '')
   assert.equal(x.medicine.stock, '')
   assert.equal(x.medicine.stock_unit, '')
+})
+
+for (const name of ['测试片', '測試錠', 'Example Tablets']) {
+  test(`canonical OCR fields populate medicine form for ${name}`, () => {
+    let removed
+    const x = load('pages-sub/medicine_form/medicine_form.vue', {
+      uni: {
+        getStorageSync: () => ({
+          fields: [
+            { label: '药品名称', value: name },
+            { label: '规格', value: '10mg' },
+            { label: '制造商', value: 'Example Pharma' },
+            { label: '批准文号', value: 'TEST123' },
+            { label: '批号', value: 'LOT-001' }
+          ],
+          storedFile: '/api/upload/assets/fixture.png'
+        }),
+        removeStorageSync: key => { removed = key }
+      }
+    })
+    x.findLeaflet = () => {}
+    x.medicine.manufacturer = 'Previously confirmed maker'
+    x.applyOcrResult()
+    assert.equal(x.medicine.name, name)
+    assert.equal(x.medicine.specification, '10mg')
+    assert.equal(x.medicine.manufacturer, 'Previously confirmed maker')
+    assert.equal(x.medicine.approval_number, '')
+    assert.equal(x.medicine.batch_number, '')
+    assert.equal(x.medicine.dose, '')
+    assert.equal(x.medicine.stock, '')
+    assert.equal(x.medicine.stock_unit, '')
+    assert.equal(removed, 'medicine_ocr_result')
+  })
+}
+
+test('identity OCR handoff ignores other fields without altering manual input', () => {
+  const x = load('pages-sub/medicine_form/medicine_form.vue', { uni: {
+    getStorageSync: () => ({ fields: [
+      { label: '药品名称', value: 'OCR name' }, { label: '规格', value: '800mg' },
+      { label: '用法用量', value: 'OCR directions' }, { label: '有效期', value: '2030-01-01' },
+      { label: '制造商', value: 'OCR maker' }, { label: '批准文号', value: 'OCR123' }
+    ] }), removeStorageSync() {}
+  } })
+  x.medicine.name = 'Manually confirmed name'
+  x.medicine.specification = 'Manually confirmed strength'
+  x.medicine.dose = 'Manually entered directions'
+  x.findLeaflet = () => assert.fail('identity OCR requires manual review before source lookup')
+  x.applyOcrResult()
+  assert.equal(x.medicine.name, 'Manually confirmed name')
+  assert.equal(x.medicine.specification, 'Manually confirmed strength')
+  assert.equal(x.medicine.dose, 'Manually entered directions')
+  assert.equal(x.medicine.manufacturer, 'OCR maker')
+  assert.equal(x.medicine.expire, '')
+  assert.equal(x.medicine.approval_number, '')
+})
+
+for (const file of [form, 'pages-sub/medicine_form/medicine_form.vue']) {
+  test(`saving medicine never persists the automatic usage reference for ${file}`, async () => {
+    let saved
+    let draftSaves = 0
+    const x = load(file, {
+      discoverLeaflet: async () => ({ source_links: [{ url: 'https://www.medicines.org.uk/example/pil' }] }),
+      previewLeafletSourceApi: async identity => ({
+        genericName: identity.genericName, sourceUrl: identity.sourceUrl, identityStatus: 'verified',
+        matchedFields: ['通用名', '规格', '厂家'], missingFields: [], conflictingFields: [],
+        sections: { 用法用量: 'Fixture reference, not personal instructions' }
+      }),
+      createMedicine: async payload => { saved = payload; return { id: 'saved-medicine' } },
+      saveLeafletDraft: async () => { draftSaves += 1 },
+      confirmLeafletSource: async () => { draftSaves += 1 },
+      importBaikeLeaflet: async () => { draftSaves += 1 },
+      setTimeout() {},
+      uni: { showToast() {}, showLoading() {}, hideLoading() {} }
+    })
+    Object.assign(x.medicine, { name: 'Example', specification: '10mg', manufacturer: 'Example Pharma', stock: '12', stock_unit: 'tablets' })
+    await x.lookupLeafletUsage()
+    assert.ok(x.leafletUsageFallback)
+    await x.saveMedicine()
+    assert.ok(saved)
+    assert.equal(saved.dose, '')
+    assert.equal(saved.stock, 12)
+    assert.equal(draftSaves, 0)
+    assert.doesNotMatch(JSON.stringify(saved), /Fixture reference|leafletUsage/)
+    assert.equal(x.leafletSections['用法用量'], '')
+  })
+
+  test(`OCR automatically looks up matched leaflet usage for ${file}`, async () => {
+    let lookup
+    let preview
+    const result = { fields: [
+      { label: '药品名称', value: '測試錠' }, { label: '规格', value: '20mg' },
+      { label: '生产厂家', value: '測試藥廠' }, { label: '用法用量', value: 'unrequested dose' },
+      { label: '批准文号', value: 'unrequested approval' }, { label: '批号', value: 'unrequested batch' }
+    ] }
+    const x = load(file, {
+      discoverLeaflet: async identity => { lookup = identity; return { candidates: [], source_links: [{ title: 'Source', url: 'https://www.medicines.org.uk/example/pil' }] } },
+      previewLeafletSourceApi: async identity => { preview = identity; return {
+        genericName: '測試錠', identityStatus: 'verified',
+        matchedFields: ['通用名', '规格', '厂家'], missingFields: [], conflictingFields: [],
+        sourceUrl: identity.sourceUrl, sourceTitle: 'Matched source',
+        sections: { 用法用量: 'Fixture usage from matched source' }
+      } },
+      uni: { getStorageSync: () => result, removeStorageSync() {} }
+    })
+    if (file === form) await x.fillMedicineFromOcr(result.fields)
+    else await x.applyOcrResult()
+    assert.equal(x.medicine.name, '測試錠')
+    assert.equal(x.medicine.specification, '20mg')
+    assert.equal(x.medicine.manufacturer, '測試藥廠')
+    assert.equal(x.medicine.dose, '')
+    assert.equal(x.medicine.approval_number, '')
+    assert.equal(x.medicine.batch_number, '')
+    assert.deepEqual(JSON.parse(JSON.stringify(lookup)), {
+      generic_name: '測試錠', specification: '20mg', manufacturer: '測試藥廠', approval_number: ''
+    })
+    assert.equal(preview.genericName, '測試錠')
+    assert.equal(preview.specification, '20mg')
+    assert.equal(preview.manufacturer, '測試藥廠')
+    assert.equal(x.leafletUsageFallback.text, 'Fixture usage from matched source')
+    assert.equal(x.leafletUsageFallback.sourceTitle, 'Matched source')
+    assert.equal(x.medicine.dose, '')
+    assert.equal(x.leafletSections['用法用量'], '')
+    x.medicine.dose = 'Previously entered personal instructions'
+    assert.equal(x.leafletUsageFallback, null)
+    assert.equal(x.medicine.dose, 'Previously entered personal instructions')
+  })
+}
+
+test('top-level name conflict is displayed when fields are empty', () => {
+  const x = load(form)
+  x.pageMode = 'medicine'
+  x.applyScanResult({ fields: [], reviewReason: 'multiple_medicine_names' })
+  x.fillMedicineFromOcr(x.rawFields)
+  assert.equal(x.medicine.name, '')
+  assert.match(x.scanMessage, /多个药品/)
+  x.clearMedicineScan()
+  assert.equal(x.medicineReviewReason, '')
+})
+
+test('conflicting medicine scan does not fill fields or trigger lookup', () => {
+  const x = load(form)
+  x.medicine.name = 'Previously confirmed medicine'
+  x.findLeaflet = () => assert.fail('conflicting scan must not search sources')
+  x.fillMedicineFromOcr([
+    { label: '药品名称', value: 'Mixed product' },
+    { label: '规格', value: '800mg' },
+    { label: '识别文本', value: 'two products', needsReview: true, reviewReason: 'multiple_medicine_names' }
+  ])
+  assert.equal(x.medicine.name, 'Previously confirmed medicine')
+  assert.equal(x.medicine.specification, '')
+  assert.match(x.scanMessage, /多个药品/)
+})
+
+test('conflicting OCR handoff preserves previously confirmed form values', () => {
+  const x = load('pages-sub/medicine_form/medicine_form.vue', {
+    uni: {
+      getStorageSync: () => ({ fields: [
+        { label: '药品名称', value: 'Mixed product' },
+        { label: '规格', value: '800mg' },
+        { label: '识别文本', value: 'two products', needsReview: true, reviewReason: 'multiple_medicine_names' }
+      ] }),
+      removeStorageSync() {}
+    }
+  })
+  x.medicine.name = 'Previously confirmed medicine'
+  x.findLeaflet = () => assert.fail('conflicting handoff must not search sources')
+  x.applyOcrResult()
+  assert.equal(x.medicine.name, 'Previously confirmed medicine')
+  assert.equal(x.medicine.specification, '')
+  assert.match(x.scanMessage, /多个药品/)
+})
+
+test('conflicting scan surfaces a warning instead of a success toast', async () => {
+  let complete
+  const finished = new Promise(resolve => { complete = resolve })
+  const toasts = []
+  const x = load(form, {
+    scanMedicine: async () => ({ fields: [{ label: '识别文本', value: 'two products', needsReview: true, reviewReason: 'multiple_medicine_names' }] }),
+    uni: {
+      chooseImage: options => options.success({ tempFilePaths: ['/fixtures/box.png'] }).then(complete),
+      showLoading() {}, hideLoading() {}, showToast: toast => toasts.push(toast)
+    }
+  })
+  x.pageMode = 'medicine'
+  x.findLeaflet = () => assert.fail('conflicting scan must not search sources')
+  x.chooseAndScan('medicine', '药品信息', ['album'])
+  await finished
+  assert.equal(x.medicine.name, '')
+  assert.equal(toasts.at(-1).icon, 'none')
+  assert.match(toasts.at(-1).title, /多个药品/)
 })
 
 test('medicine form hides duplicate preview and selects unit alongside quantity', () => {
@@ -206,6 +408,48 @@ test('medicine form hides duplicate preview and selects unit alongside quantity'
   assert.equal(x.medicine.stock_unit, '盒')
   x.selectStockUnit({ detail: { value: '999' } })
   assert.equal(x.medicine.stock_unit, '盒')
+})
+
+test('local crop candidates do not populate identity fields and reset with scan state', () => {
+  const region = { originalText: 'Unclear', model: 'server', box: [1, 2, 100, 40],
+    alternatives: [{ text: 'Different Drug', score: 0.99 }], applied: false, needsReview: true }
+  const x = load(form)
+  x.pageMode = 'medicine'
+  x.findLeaflet = () => assert.fail('crop candidates must not trigger identity lookup')
+  x.applyScanResult({ fields: [], texts: ['Unclear'], localRecognition: [region] })
+  x.fillMedicineFromOcr(x.rawFields)
+  assert.equal(x.localRecognition.length, 1)
+  assert.equal(x.medicine.name, '')
+  assert.equal(x.medicine.specification, '')
+  x.clearMedicineScan()
+  assert.equal(x.localRecognition.length, 0)
+  const handoff = load('pages-sub/medicine_form/medicine_form.vue', { uni: {
+    getStorageSync: () => ({ fields: [], localRecognition: [region] }), removeStorageSync() {}
+  } })
+  handoff.findLeaflet = () => assert.fail('crop handoff must not trigger identity lookup')
+  handoff.applyOcrResult()
+  assert.equal(handoff.localRecognition.length, 1)
+  assert.equal(handoff.medicine.name, '')
+})
+
+test('local candidate component filters invalid scores and preserves review-only text', () => {
+  const file = path.join(__dirname, '..', 'components/OcrRegionCandidates.vue')
+  const source = fs.readFileSync(file, 'utf8')
+  const script = source.match(/<script>([\s\S]*?)<\/script>/)[1].replace('export default', 'module.exports =')
+  const context = { module: { exports: {} } }
+  vm.runInNewContext(script, context)
+  const compute = context.module.exports.computed.candidates
+  const result = compute.call({ regions: [{ model: 'server', originalText: 'Unclear', box: [1, 2, 100, 40],
+    alternatives: [{ text: 'Candidate', score: 0.96, rotationCCW: 90 },
+      { text: 'Candidate', score: 0.97 }, { text: 'Noisy', score: 0.5 },
+      { text: 'Invalid', score: Infinity }, { text: '', score: 1 }] }] })
+  assert.equal(result.length, 1)
+  assert.equal(result[0].options.length, 1)
+  assert.equal(result[0].options[0].text, 'Candidate')
+  assert.equal(result[0].options[0].angle, 90)
+  assert.equal(result[0].position, '1, 2, 100, 40')
+  assert.match(source, /不会自动填入/)
+  assert.doesNotMatch(source, /v-html|\$emit|@click/)
 })
 
 test('tab bar icon assets exist in supported dimensions', () => {

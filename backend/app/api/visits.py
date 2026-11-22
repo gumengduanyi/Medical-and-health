@@ -4,7 +4,8 @@ from app.schemas.models import UserProfile, VisitRecord, VisitRecordWrite
 from app.services.auth_service import get_current_user
 from app.services.visit_service import create_visit, delete_visit, get_visit, list_visits, update_visit
 
-router = APIRouter(prefix="/visits", tags=["visits"])
+from app.api.member_context import member_context
+router = APIRouter(prefix="/visits", tags=["visits"], dependencies=[Depends(member_context)])
 
 
 @router.get("", response_model=list[VisitRecord])

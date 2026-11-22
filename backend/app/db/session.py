@@ -17,6 +17,8 @@ connect_args = {"check_same_thread": False} if settings.database_url.startswith(
 engine = create_engine(settings.database_url, connect_args=connect_args, pool_pre_ping=True)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
 logger = logging.getLogger(__name__)
+from app.db.persistence import install
+install()
 
 
 def _init_db_once() -> None:
@@ -82,9 +84,13 @@ def _init_db_once() -> None:
 
 
 def init_db() -> None:
+    from app.db.migrations import check_revision
     for attempt in range(1, settings.database_startup_retries + 1):
         try:
-            _init_db_once()
+            if engine.dialect.name == 'sqlite':
+                _init_db_once()
+            else:
+                check_revision(engine)
             return
         except OperationalError:
             if attempt == settings.database_startup_retries:

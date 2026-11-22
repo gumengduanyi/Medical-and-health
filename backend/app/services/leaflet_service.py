@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -337,7 +338,7 @@ def discover_leaflet_candidates(payload: LeafletDiscoverRequest, owner: str = ""
         raise ValueError("自动发现说明书需要药品名称")
 
     source_links = [dict(url=url, title=title) for url, title in
-                    search_source_links(generic_name, payload.specification)]
+                    search_source_links(generic_name, payload.specification, payload.manufacturer)]
     return LeafletDiscoverResponse(generic_name=generic_name, source_links=source_links)
 
 
@@ -362,7 +363,7 @@ def preview_official_leaflet_source(
         "规格": identity["specification"],
         "批准文号": identity["approval_number"],
     }
-    comparison = compare_identity(expected, source["text"])
+    comparison = compare_identity(expected, source["text"], source.get("identity_title", ""))
     name_matched = "通用名" in comparison["matched"]
     conflicting = comparison["conflicting"]
     missing_fields = list(comparison["missing"])
@@ -507,7 +508,7 @@ def approved_chunks() -> list[LeafletChunk]:
                             "source_url": leaflet.source_url,
                             "version_date": leaflet.published_at,
                             "review_status": leaflet.status,
-                            "source_type": leaflet.source_type,
+                            "document_source_type": leaflet.source_type,
                         },
                     )
                 )
@@ -545,7 +546,7 @@ def approve_leaflet(leaflet_id: str, reviewer_id: str, review_note: str = "") ->
                     "source_url": leaflet.source_url,
                     "version_date": leaflet.published_at,
                     "review_status": leaflet.status,
-                    "source_type": leaflet.source_type,
+                    "document_source_type": leaflet.source_type,
                 },
             )
             for section in sections
@@ -553,7 +554,8 @@ def approve_leaflet(leaflet_id: str, reviewer_id: str, review_note: str = "") ->
         try:
             vector_service.upsert_documents(chunks)
             leaflet.index_status = "synced" if settings.vector_db_url.strip() else "disabled"
-        except Exception:
+        except Exception as exc:
             leaflet.index_status = "failed"
+            logging.getLogger(__name__).error('Approved leaflet index synchronization failed (%s)', type(exc).__name__)
         session.commit()
         return _leaflet_response(leaflet, sections)

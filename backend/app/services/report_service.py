@@ -6,6 +6,7 @@ from sqlalchemy import select
 
 from app.db.models import MedicalRecordItemORM, MedicalRecordORM, ReportORM
 from app.db.session import SessionLocal
+from app.repositories.report_repository import ReportRepository
 from app.schemas.models import MedicalRecord, MedicalRecordItem, ReportCreateRequest, ReportListItem
 from app.services import data_store
 
@@ -73,19 +74,11 @@ def create_report(payload: ReportCreateRequest, owner_id: str = "") -> dict[str,
     except ValueError as exc:
         raise ValueError("请按报告填写有效的报告时间") from exc
     report_id = f"report_{uuid4().hex}"
-    record = data_store.create_record(
-        MedicalRecord(
-            owner_id=owner_id,
-            title=payload.name,
-            date=report_date,
-            status="已确认",
-            content=payload.remark,
-            items=_build_record_items(payload),
-        ),
-        owner_id=owner_id,
-    )
-
     with SessionLocal() as session:
+        from app.repositories.health_repository import HealthRepository
+        record = HealthRepository(session).create_record(MedicalRecord(
+            owner_id=owner_id, title=payload.name, date=report_date, status='已确认',
+            content=payload.remark, items=_build_record_items(payload)), owner_id, commit=False)
         session.add(
             ReportORM(
                 id=report_id,
@@ -107,18 +100,15 @@ def create_report(payload: ReportCreateRequest, owner_id: str = "") -> dict[str,
     return {"id": report_id, "recordId": record.id, "message": "报告已保存"}
 
 
-def list_reports(owner_id: str) -> list[ReportListItem]:
+def list_reports(owner_id: str, *, report_id: str | None = None) -> list[ReportListItem]:
     if not owner_id:
         return []
     with SessionLocal() as session:
-        reports = session.query(ReportORM).filter_by(owner_id=owner_id).order_by(ReportORM.report_time.desc(), ReportORM.id.desc()).all()
+        repository = ReportRepository(session)
+        reports = repository.list_owned(owner_id, report_id)
         record_ids = [item.record_id for item in reports if item.record_id]
-        item_rows = session.query(MedicalRecordItemORM).filter(
-            MedicalRecordItemORM.record_id.in_(record_ids)
-        ).order_by(MedicalRecordItemORM.record_id, MedicalRecordItemORM.position).all() if record_ids else []
-        record_rows = {row.id: row for row in session.query(MedicalRecordORM).filter(
-            MedicalRecordORM.owner_id == owner_id, MedicalRecordORM.id.in_(record_ids)
-        ).all()} if record_ids else {}
+        item_rows = repository.items(record_ids)
+        record_rows = repository.records(owner_id, record_ids)
         items_by_record: dict[str, list[MedicalRecordItemORM]] = {}
         for item in item_rows:
             items_by_record.setdefault(item.record_id, []).append(item)
@@ -153,7 +143,8 @@ def _report_to_schema(report: ReportORM, record: MedicalRecordORM | None, items:
 
 
 def get_report(report_id: str, owner_id: str) -> ReportListItem | None:
-    return next((report for report in list_reports(owner_id) if report.id == report_id), None)
+    reports = list_reports(owner_id, report_id=report_id)
+    return reports[0] if reports else None
 
 
 def update_report(report_id: str, payload: ReportCreateRequest, owner_id: str) -> ReportListItem | None:
@@ -167,10 +158,11 @@ def update_report(report_id: str, payload: ReportCreateRequest, owner_id: str) -
     except ValueError as exc:
         raise ValueError("请按报告填写有效的报告时间") from exc
     with SessionLocal() as session:
-        report = session.query(ReportORM).filter_by(id=report_id, owner_id=owner_id).first()
+        repository = ReportRepository(session)
+        report = repository.get_owned(owner_id, report_id)
         if report is None:
             return None
-        record = session.query(MedicalRecordORM).filter_by(id=report.record_id, owner_id=owner_id).first()
+        record = repository.records(owner_id, [report.record_id]).get(report.record_id)
         report.name = payload.name.strip()
         report.category = payload.category
         report.entry_time = payload.entry_time
@@ -185,7 +177,7 @@ def update_report(report_id: str, payload: ReportCreateRequest, owner_id: str) -
             record.title = payload.name.strip()
             record.date = report_date
             record.content = payload.remark
-            session.query(MedicalRecordItemORM).filter_by(record_id=record.id).delete(synchronize_session=False)
+            repository.delete_items(record.id)
             for position, item in enumerate(_build_record_items(payload)):
                 row = MedicalRecordItemORM(id=item.id or f"record_item_{uuid4().hex}", record_id=record.id,
                     position=position, label=item.label, value=item.value, unit=item.unit,
@@ -208,14 +200,16 @@ def export_report(report_id: str, owner_id: str) -> tuple[str, bytes] | None:
 
 def delete_report(report_id: str, owner_id: str) -> bool:
     with SessionLocal() as session:
-        report = session.query(ReportORM).filter_by(id=report_id, owner_id=owner_id).first()
+        repository = ReportRepository(session)
+        report = repository.get_owned(owner_id, report_id)
         if report is None:
             return False
         record_id = report.record_id
         session.delete(report)
-        record = session.query(MedicalRecordORM).filter_by(id=record_id, owner_id=owner_id).first() if record_id else None
+        session.flush()
+        record = repository.records(owner_id, [record_id]).get(record_id) if record_id else None
         if record:
-            session.query(MedicalRecordItemORM).filter_by(record_id=record_id).delete(synchronize_session=False)
+            repository.delete_items(record_id)
             session.delete(record)
         session.commit()
         return True

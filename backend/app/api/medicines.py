@@ -1,7 +1,7 @@
 from datetime import date
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.core.config import settings
 from app.db.models import MedicineORM
@@ -11,7 +11,8 @@ from app.schemas.models import (Medicine, MedicineWrite, MedicineRestockRequest,
 from app.services import rag_service, medicine_management as management
 from app.services.auth_service import get_current_user
 
-router = APIRouter(prefix="/medicines", tags=["medicines"])
+from app.api.member_context import member_context
+router = APIRouter(prefix="/medicines", tags=["medicines"], dependencies=[Depends(member_context)])
 
 
 def require_admin(user):
@@ -81,20 +82,30 @@ def undo(movement_id: str, payload: MedicineUndoRequest, user: UserProfile = Dep
 def legacy(user: UserProfile = Depends(get_current_user)):
     require_admin(user)
     with SessionLocal() as session:
-        return [management.serialize(row) for row in session.scalars(select(MedicineORM).where(MedicineORM.owner_id == "", MedicineORM.deleted.is_(False)))]
+        table = MedicineORM.__table__
+        return [Medicine.model_validate(dict(row)) for row in session.execute(
+            select(table).where(table.c.owner_id == '', table.c.deleted.is_(False))).mappings()]
 
 
 @router.post("/{medicine_id}/claim", response_model=Medicine)
 def claim(medicine_id: str, user: UserProfile = Depends(get_current_user)):
     require_admin(user)
     with management.transaction() as session:
-        row = session.scalar(select(MedicineORM).where(MedicineORM.id == medicine_id, MedicineORM.owner_id == "", MedicineORM.deleted.is_(False)).with_for_update())
+        from app.db.member_scope import CURRENT_MEMBER
+        from app.db.models import MedicineMovementORM, MedicinePlanORM
+        table = MedicineORM.__table__
+        row = session.execute(select(table).where(table.c.id == medicine_id, table.c.owner_id == '',
+            table.c.deleted.is_(False)).with_for_update()).mappings().first()
         if row is None:
             management.fail("无可认领的历史记录", 404)
-        row.owner_id = user.id
-        row.group_id = management.identity(row, row.id)
-        row.version += 1
-        return management.serialize(row)
+        for parent in (MedicineMovementORM.__table__, MedicinePlanORM.__table__):
+            if session.execute(select(parent.c.id).where(parent.c.medicine_id == medicine_id).limit(1)).first():
+                management.fail('历史药品存在关联记录，需先人工审核关联归属', 409)
+        payload = Medicine.model_validate(dict(row))
+        session.execute(update(table).where(table.c.id == medicine_id, table.c.owner_id == '').values(
+            owner_id=user.id, member_id=CURRENT_MEMBER.get().member_id,
+            group_id=management.identity(payload, medicine_id), version=table.c.version + 1))
+        return management.serialize(management.owned(session, user.id, medicine_id))
 
 
 @router.get("/{medicine_id}/batches", response_model=list[Medicine])

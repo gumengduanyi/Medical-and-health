@@ -3,6 +3,7 @@ from datetime import datetime
 from pathlib import Path
 
 from fastapi import HTTPException, UploadFile
+from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
 
@@ -57,7 +58,7 @@ def detect_image_type(content: bytes) -> str | None:
 
 
 async def save_image(file: UploadFile) -> dict[str, str | int]:
-    content = await file.read()
+    content = await file.read(MAX_IMAGE_SIZE + 1)
     if not content:
         raise HTTPException(status_code=400, detail="上传的图片为空")
     if len(content) > MAX_IMAGE_SIZE:
@@ -79,20 +80,19 @@ async def save_image(file: UploadFile) -> dict[str, str | int]:
         extension = default_extension
 
     upload_dir = Path(settings.upload_dir)
-    upload_dir.mkdir(parents=True, exist_ok=True)
     filename = f"{datetime.now():%Y%m%d_%H%M%S}_{uuid.uuid4().hex[:8]}{extension}"
-    (upload_dir / filename).write_bytes(content)
+    await run_in_threadpool(_write_upload, upload_dir, filename, content)
 
     return {
         "filename": filename,
-        "url": f"/api/upload/assets/{filename}",
+        "url": f"{settings.api_prefix}/upload/assets/{filename}",
         "size": len(content),
         "contentType": detected_content_type,
     }
 
 
 async def save_document(file: UploadFile) -> dict[str, str | int]:
-    content = await file.read()
+    content = await file.read(MAX_FILE_SIZE + 1)
     if not content:
         raise HTTPException(status_code=400, detail="上传的文件为空")
     if len(content) > MAX_FILE_SIZE:
@@ -104,14 +104,18 @@ async def save_document(file: UploadFile) -> dict[str, str | int]:
         raise HTTPException(status_code=400, detail="仅支持 PDF、Word、Excel、文本或图片文件")
 
     upload_dir = Path(settings.upload_dir)
-    upload_dir.mkdir(parents=True, exist_ok=True)
     filename = f"{datetime.now():%Y%m%d_%H%M%S}_{uuid.uuid4().hex[:8]}{extension}"
-    (upload_dir / filename).write_bytes(content)
+    await run_in_threadpool(_write_upload, upload_dir, filename, content)
 
     return {
         "filename": filename,
         "name": original_name,
-        "url": f"/api/upload/assets/{filename}",
+        "url": f"{settings.api_prefix}/upload/assets/{filename}",
         "size": len(content),
         "contentType": file.content_type or "application/octet-stream",
     }
+
+
+def _write_upload(directory: Path, filename: str, content: bytes) -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / filename).write_bytes(content)

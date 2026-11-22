@@ -198,3 +198,78 @@ def test_official_source_links_are_filtered_and_never_importable(monkeypatch):
     response = leaflet_service.discover_leaflet_candidates(LeafletDiscoverRequest(generic_name='Panadol', specification='500mg'))
     assert len(response.source_links) == 2
     assert response.candidates == []
+
+
+def test_source_search_uses_manufacturer_with_name_and_strength(monkeypatch):
+    import io
+    import json
+    from urllib.parse import parse_qs, urlsplit
+    from app.services import leaflet_search, leaflet_service
+
+    requests = []
+
+    def search(request, **kwargs):
+        requests.append(request.full_url)
+        return io.BytesIO(json.dumps({'results': [{
+            'title': 'Example Tablets 10mg',
+            'url': 'https://www.medicines.org.uk/example/10mg/pil',
+        }]}).encode())
+
+    monkeypatch.setattr(leaflet_search._LOCAL_OPENER, 'open', search)
+    response = leaflet_service.discover_leaflet_candidates(LeafletDiscoverRequest(
+        generic_name='Example Tablets', specification='10mg', manufacturer='Example Pharma'), owner='owner')
+    query = parse_qs(urlsplit(requests[0]).query)['q'][0]
+    assert query == 'Example Tablets 10mg Example Pharma patient information leaflet'
+    assert len(response.source_links) == 1
+    assert response.candidates == []
+    # Manufacturer keywords guide discovery; the page itself still needs identity verification.
+    assert leaflet_search.search_source_links('Example Tablets', '10mg')
+    assert parse_qs(urlsplit(requests[1]).query)['q'][0] == 'Example Tablets 10mg patient information leaflet'
+
+
+def test_source_search_retries_official_site_when_full_identity_finds_nothing(monkeypatch):
+    import io
+    import json
+    from urllib.parse import parse_qs, urlsplit
+    from app.services import leaflet_search
+
+    queries = []
+
+    def search(req, **_kwargs):
+        query = parse_qs(urlsplit(req.full_url).query)['q'][0]
+        queries.append(query)
+        results = [] if len(queries) == 1 else [
+            {'title': 'Fixture Patient Information Leaflet',
+             'url': 'https://www.medicines.org.uk/emc/medicine/12345'},
+            {'title': 'Fixture search', 'url': 'https://www.medicines.org.uk/emc/search?q=Fixture'},
+            {'title': 'Fixture Patient Information Leaflet', 'url': 'https://evil.test/fixture/pil'},
+        ]
+        return io.BytesIO(json.dumps({'results': results}).encode())
+
+    monkeypatch.setattr(leaflet_search._LOCAL_OPENER, 'open', search)
+    links = leaflet_search.search_source_links('Fixture', '10mg', 'Fixture Pharma')
+    assert links == [('https://www.medicines.org.uk/emc/medicine/12345', 'Fixture Patient Information Leaflet')]
+    assert len(queries) == 2
+    assert 'Fixture Pharma' in queries[0]
+    assert 'site:medicines.org.uk' in queries[1]
+    assert 'Fixture Pharma' not in queries[1]
+
+
+def test_source_search_uses_chinese_official_fallback_and_bounds_failures(monkeypatch):
+    import io
+    import json
+    from urllib.parse import parse_qs, urlsplit
+    from app.services import leaflet_search
+
+    queries = []
+
+    def search(req, **_kwargs):
+        queries.append(parse_qs(urlsplit(req.full_url).query)['q'][0])
+        if len(queries) == 1:
+            raise TimeoutError('search timed out')
+        return io.BytesIO(json.dumps({'results': []}).encode())
+
+    monkeypatch.setattr(leaflet_search._LOCAL_OPENER, 'open', search)
+    assert leaflet_search.search_source_links('测试片', '10mg', '测试厂') == []
+    assert len(queries) == 2
+    assert 'site:nmpa.gov.cn' in queries[1]

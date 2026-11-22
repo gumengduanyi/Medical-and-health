@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from urllib import parse, request
 
 from app.core.config import settings
@@ -48,10 +49,13 @@ def search(message: str) -> list[RagSource]:
     url = f"{settings.web_search_url.rstrip('?')}&{params}" if "?" in settings.web_search_url else f"{settings.web_search_url}?{params}"
     req = request.Request(url, headers={"Accept": "application/json", "User-Agent": "HealthAssistant/1.0"})
 
+    from app.services.ai_planner import check_budget
+    timeout = check_budget(timeout=settings.web_search_timeout_seconds)
     try:
-        with _LOCAL_HTTP_OPENER.open(req, timeout=settings.web_search_timeout_seconds) as response:
+        with _LOCAL_HTTP_OPENER.open(req, timeout=timeout) as response:
             payload = json.loads(response.read().decode("utf-8"))
-    except Exception:
+    except (OSError, ValueError) as exc:
+        logging.getLogger(__name__).warning('Public search unavailable (%s)', type(exc).__name__)
         return []
 
     results = payload.get("results", []) if isinstance(payload, dict) else []

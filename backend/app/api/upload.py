@@ -3,6 +3,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy import select
+from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
 from app.db.models import UploadAssetORM
@@ -11,7 +12,8 @@ from app.schemas.models import UserProfile
 from app.services.auth_service import get_current_user
 from app.services.upload_service import save_document, save_image
 
-router = APIRouter(prefix="/upload", tags=["upload"])
+from app.api.member_context import member_context
+router = APIRouter(prefix="/upload", tags=["upload"], dependencies=[Depends(member_context)])
 
 @router.get("/assets/{filename}")
 def download_asset(filename: str, user: UserProfile = Depends(get_current_user)):
@@ -37,11 +39,16 @@ def download_asset(filename: str, user: UserProfile = Depends(get_current_user))
 @router.post("/photo")
 async def upload_photo(file: UploadFile = File(...), user: UserProfile = Depends(get_current_user)):
     info = await save_image(file)
+    await run_in_threadpool(_register_asset, info, user.id)
+    return info
+
+
+def _register_asset(info: dict, owner_id: str) -> None:
     with SessionLocal() as session:
         session.add(
             UploadAssetORM(
                 id=info["filename"],
-                owner_id=user.id,
+                owner_id=owner_id,
                 filename=info["filename"],
                 url=info["url"],
                 size=info["size"],
@@ -49,22 +56,10 @@ async def upload_photo(file: UploadFile = File(...), user: UserProfile = Depends
             )
         )
         session.commit()
-    return info
 
 
 @router.post("/file")
 async def upload_report_file(file: UploadFile = File(...), user: UserProfile = Depends(get_current_user)):
     info = await save_document(file)
-    with SessionLocal() as session:
-        session.add(
-            UploadAssetORM(
-                id=info["filename"],
-                owner_id=user.id,
-                filename=info["filename"],
-                url=info["url"],
-                size=info["size"],
-                content_type=info["contentType"],
-            )
-        )
-        session.commit()
+    await run_in_threadpool(_register_asset, info, user.id)
     return info

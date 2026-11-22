@@ -17,6 +17,7 @@ from sqlalchemy import select, update
 
 from app.db.models import MedicineORM, MedicineMovementORM, MedicinePlanORM, MedicineCheckinORM
 from app.db.session import SessionLocal
+from app.repositories.medicine_repository import MedicineRepository
 from app.schemas.models import Medicine
 
 
@@ -39,7 +40,7 @@ def transaction():
 
 
 def owned(session, owner, mid):
-    row = session.scalar(select(MedicineORM).where(MedicineORM.id == mid, MedicineORM.owner_id == owner, MedicineORM.deleted.is_(False)).with_for_update())
+    row = MedicineRepository(session).get_owned(owner, mid)
     if row is None:
         fail("药品不存在", 404)
     return row
@@ -55,7 +56,7 @@ def identity(values, mid):
 
 
 def rows_for(session, owner):
-    return list(session.scalars(select(MedicineORM).where(MedicineORM.owner_id == owner, MedicineORM.deleted.is_(False)).order_by(MedicineORM.id)).all())
+    return MedicineRepository(session).list_owned(owner)
 
 
 def list_medicines(owner):
@@ -108,7 +109,10 @@ def remove_medicine(owner, mid):
         row = owned(session, owner, mid)
         row.deleted = True
         row.version += 1
-        session.execute(update(MedicinePlanORM).where(MedicinePlanORM.owner_id == owner, MedicinePlanORM.medicine_id == mid).values(active=False))
+        plans = session.scalars(select(MedicinePlanORM).where(
+            MedicinePlanORM.owner_id == owner, MedicinePlanORM.medicine_id == mid))
+        for plan in plans:
+            plan.active = False
 
 
 def batches(owner, mid):
@@ -138,8 +142,7 @@ def perform_movement(session, owner, mid, kind, quantity, request_id, batch_id=N
     target = owned(session, owner, mid)
     if kind != "stocktake" and quantity <= 0:
         fail("数量必须大于零", 422)
-    query = select(MedicineORM).where(MedicineORM.owner_id == owner, MedicineORM.group_id == target.group_id, MedicineORM.deleted.is_(False)).order_by(MedicineORM.expire, MedicineORM.id).with_for_update()
-    candidates = list(session.scalars(query))
+    candidates = MedicineRepository(session).lock_batches(owner, target.group_id)
     if batch_id:
         candidates = [row for row in candidates if row.id == batch_id]
         if not candidates:
@@ -261,15 +264,12 @@ def delete_plan(owner, pid):
 def list_plans(owner):
     with SessionLocal() as session:
         return [plan_dict(row) | {"name": med.name, "unit": med.stock_unit}
-                for row in session.scalars(select(MedicinePlanORM).where(MedicinePlanORM.owner_id == owner))
-                if (med := session.get(MedicineORM, row.medicine_id)) is not None]
+                for row, med in MedicineRepository(session).plans_with_medicines(owner)]
 
 
 def task_items(session, owner, day):
     tasks = {}
-    plans = list(session.scalars(select(MedicinePlanORM).where(MedicinePlanORM.owner_id == owner)))
-    for plan in plans:
-        med = session.get(MedicineORM, plan.medicine_id)
+    for plan, med in MedicineRepository(session).plans_with_medicines(owner):
         if not plan.active or not med or med.deleted or plan.start_date > day or (plan.end_date and day > plan.end_date):
             continue
         for slot in json.loads(plan.times):
@@ -346,18 +346,31 @@ def notification_due_items(now):
     day = local.date().isoformat()
     result = []
     with SessionLocal() as session:
-        owners = list(session.scalars(select(MedicineORM.owner_id).where(MedicineORM.owner_id != "", MedicineORM.deleted.is_(False)).distinct()))
-        for owner in owners:
-            for task in task_items(session, owner, day):
-                due = datetime.combine(local.date(), time.fromisoformat(task["time"]), local.tzinfo)
-                if task["status"] == "pending" and due <= local:
-                    result.append({"owner_id":owner,"kind":"dose","entity_id":task["id"],"due_at":due.astimezone(timezone.utc).replace(tzinfo=None),"title":"用药计划提醒","name":task["name"],"quantity":task["quantity"],"unit":task["unit"]})
-            for reminder in overview(owner)["reminders"]:
-                if reminder["kind"] not in {"low_stock", "expiry"}:
-                    continue
-                med = session.get(MedicineORM, reminder["medicine_id"])
-                if not med.stock_verified:
-                    continue
-                due = datetime.combine(local.date(), time.min, local.tzinfo)
-                result.append({"owner_id":owner,"kind":reminder["kind"],"entity_id":reminder.get("group_id", med.id),"due_at":due.astimezone(timezone.utc).replace(tzinfo=None),"title":"库存提醒","name":med.name,"quantity":med.stock,"unit":med.stock_unit})
+        from app.db.member_scope import CURRENT_MEMBER, MemberScope
+        from app.db.models import FamilyMemberORM
+        members = list(session.scalars(select(FamilyMemberORM).where(FamilyMemberORM.archived.is_(False))))
+        for member in members:
+            token = CURRENT_MEMBER.set(MemberScope(member.owner_id, member.id))
+            try:
+                result.extend(_member_due_items(member.owner_id, member.id, local, day))
+            finally:
+                CURRENT_MEMBER.reset(token)
+    return result
+
+
+def _member_due_items(owner, member_id, local, day):
+    result = []
+    with SessionLocal() as session:
+        for task in task_items(session, owner, day):
+            due = datetime.combine(local.date(), time.fromisoformat(task["time"]), local.tzinfo)
+            if task["status"] == "pending" and due <= local:
+                result.append({"owner_id":owner,"kind":"dose","entity_id":task["id"],"due_at":due.astimezone(timezone.utc).replace(tzinfo=None),"title":"用药计划提醒","name":task["name"],"quantity":task["quantity"],"unit":task["unit"]})
+        for reminder in overview(owner)["reminders"]:
+            if reminder["kind"] not in {"low_stock", "expiry"}:
+                continue
+            med = session.get(MedicineORM, reminder["medicine_id"])
+            if not med.stock_verified:
+                continue
+            due = datetime.combine(local.date(), time.min, local.tzinfo)
+            result.append({"owner_id":owner,"kind":reminder["kind"],"entity_id":member_id + ':' + reminder.get("group_id", med.id),"due_at":due.astimezone(timezone.utc).replace(tzinfo=None),"title":"库存提醒","name":med.name,"quantity":med.stock,"unit":med.stock_unit})
     return result

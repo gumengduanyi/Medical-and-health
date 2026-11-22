@@ -6,15 +6,16 @@ from sqlalchemy.orm import sessionmaker
 from app.db import session as db_session
 from app.db.models import ReportORM
 from app.schemas.models import MedicalRecord, MedicalRecordItem, RagSource
-from app.services import data_store, rag_service
+from app.services import ai_data_tools, data_store, rag_service
 
 
-def test_report_metric_chunks_are_owner_scoped_and_carry_ocr_provenance(monkeypatch, tmp_path):
+def test_report_database_evidence_is_owner_scoped_and_carries_original_provenance(monkeypatch, tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'rag-evidence.db'}")
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     monkeypatch.setattr(db_session, "engine", engine)
     monkeypatch.setattr(db_session, "SessionLocal", factory)
     monkeypatch.setattr(data_store, "SessionLocal", factory)
+    monkeypatch.setattr(ai_data_tools, "SessionLocal", factory)
     db_session.init_db()
 
     record = data_store.create_record(MedicalRecord(
@@ -37,15 +38,15 @@ def test_report_metric_chunks_are_owner_scoped_and_carry_ocr_provenance(monkeypa
         ))
         session.commit()
 
-    chunks = rag_service._build_record_chunks("owner-a")
-    assert len(chunks) == 1
-    chunk = chunks[0]
-    assert chunk.source_type == "report_metric"
-    assert "空腹血糖" in chunk.content and "7.0mmol/L" in chunk.content
-    assert "3.9-6.1" in chunk.content and "2026-11-07" in chunk.title
-    assert chunk.metadata["report_id"] == "report-a"
-    assert chunk.metadata["record_id"] == record.id
-    assert all("99" not in candidate.content for candidate in chunks)
+    evidence = ai_data_tools.execute('query_my_reports', 'owner-a', '我的空腹血糖报告')
+    results = json.loads(evidence.excerpt)['results']
+    assert len(results) == 1
+    assert evidence.source_type == 'report_metric'
+    assert evidence.metadata['retrieval'] == 'database'
+    assert results[0]['label'] == '空腹血糖' and results[0]['value'] == '7.0'
+    assert results[0]['unit'] == 'mmol/L' and results[0]['reference'] == '3.9-6.1'
+    assert results[0]['date'] == '2026-11-07'
+    assert results[0]['report_id'] == 'report-a' and results[0]['record_id'] == record.id
     engine.dispose()
 
 
@@ -82,15 +83,21 @@ def test_personal_report_answer_returns_only_its_report_citation(monkeypatch):
         id="public-knowledge", title="血糖一般知识", source_type="knowledge",
         content="血糖检查需要结合报告参考范围。", metadata={"tags": ["血糖"]},
     )
-    from app.services.vector_service import VectorHit
     captured = {}
+    database_result = RagSource(
+        id="database:query_my_reports", title=report.title, source_type="report_metric",
+        excerpt=report.content, metadata={**report.metadata, "tool_name": "query_my_reports", "retrieval": "database"},
+    )
+    def read_database(tool, owner, query):
+        assert tool == "query_my_reports" and owner == "owner-a"
+        return database_result
+    monkeypatch.setattr(rag_service.ai_data_tools, "execute", read_database)
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("Personal question must not write vectors or embed private query")
 
     monkeypatch.setattr(rag_service, "build_corpus", lambda **_: [profile, report, knowledge])
-    monkeypatch.setattr(rag_service.vector_service, "upsert_documents", lambda _: None)
-    monkeypatch.setattr(rag_service.vector_service, "search", lambda *args, **kwargs: [VectorHit(
-        id=knowledge.id, title=knowledge.title, source_type=knowledge.source_type,
-        content=knowledge.content, score=0.99, metadata=knowledge.metadata,
-    )])
+    monkeypatch.setattr(rag_service.vector_service, "upsert_documents", forbidden)
+    monkeypatch.setattr(rag_service.vector_service, "search", forbidden)
     monkeypatch.setattr(rag_service.reranker_service, "rerank", lambda _message, items, limit: items[:limit])
     monkeypatch.setattr(rag_service.web_search_service, "search", lambda _message: [])
 

@@ -3,6 +3,12 @@ import re
 
 TARGET_LEAFLET_SECTIONS = ("作用功效", "用法用量", "禁忌")
 LEAFLET_SECTION_BOUNDARIES = (
+    "possible side effects",
+    "side effects",
+    "how to store",
+    "contents of the pack and other information",
+    "manufacturer",
+    "marketing authorisation holder",
     "药品名称",
     "indications",
     "therapeutic indications",
@@ -118,7 +124,7 @@ def _split_sections(text: str) -> list[tuple[str, str]]:
 
         if match is None and (explicit_heading or numbered_heading):
             stripped = re.sub(r"^\s*\d{1,2}[.)]\s+", "", heading_text).strip()
-            for alias in sorted(SECTION_ALIASES, key=len, reverse=True):
+            for alias in sorted(section_names, key=len, reverse=True):
                 if not re.match(rf"^{re.escape(alias)}(?:\s|[:：]|$)", stripped, flags=re.IGNORECASE):
                     continue
                 section_name = alias
@@ -129,6 +135,10 @@ def _split_sections(text: str) -> list[tuple[str, str]]:
             flush()
             current_name = SECTION_ALIASES.get(section_name.casefold(), SECTION_ALIASES.get(section_name, section_name))
             current_lines = [inline] if inline else []
+        elif numbered_heading:
+            flush()
+            current_name = None
+            current_lines = []
         elif current_name is not None:
             current_lines.append(heading_text)
 

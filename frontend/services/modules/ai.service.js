@@ -8,3 +8,7 @@ export function sendAiMessage(data) {
 export function getAiAdvice() {
   return request({ url: API_ENDPOINTS.ai.advice })
 }
+
+export function clearAiSession(sessionId) {
+  return request({ url: `${API_ENDPOINTS.ai.chat.replace(/\/chat$/, '')}/sessions/${encodeURIComponent(sessionId)}`, method: 'DELETE' })
+}

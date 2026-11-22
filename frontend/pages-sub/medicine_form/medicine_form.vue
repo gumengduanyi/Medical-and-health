@@ -12,16 +12,17 @@
     <view class="page-content">
     <view class="form-card">
       <text class="card-title">拍照识别或直接填写</text>
-      <text class="batch-note">拍摄药盒或说明书后，识别结果会填入下方空白项；请核对并补全库存数量和单位。</text>
+      <text class="batch-note">识别药名后自动按当前药名、规格和厂家查询说明书；三项均匹配且个人用药用法未填写时显示参考用法。请核对药盒，缺失身份项、个人医嘱、库存及有效期仍手动填写。</text>
       <button class="scan-btn" :disabled="isSubmitting" @click="scanMedicineImage">拍摄／选择药品图片</button>
       <view v-if="scanImagePath" class="scan-preview" @click="previewScanImage"><image class="scan-preview-image" :src="scanImagePath" mode="aspectFill" /><text>已选择图片，点击预览</text></view>
       <text v-if="scanMessage" class="form-message">{{ scanMessage }}</text>
       <text v-if="scanConfidence !== null" class="form-message">OCR 置信度：{{ Math.round(scanConfidence) }}%</text>
+      <ocr-region-candidates :regions="localRecognition" />
     </view>
 
     <view class="form-card leaflet-card">
       <text class="card-title">说明书资料（可选）</text>
-      <text class="batch-note">查找经域名筛选的企业或监管来源链接供你核对；系统不会读取链接内容或自动导入。手动填写的章节会保存为待审核草稿，审核通过前不会进入 AI 知识库；说明书用法用量不等于个人医嘱。</text>
+      <text class="batch-note">OCR 后自动查找并读取经域名筛选的企业或监管来源，核验身份后显示参考用法，不写入个人医嘱或服药计划。下方章节编辑与草稿保存需另行操作，审核通过前不会进入 AI 知识库；说明书用法用量不等于个人医嘱。</text>
       <button class="leaflet-lookup" :disabled="leafletLoading || !medicine.name.trim()" @click="findLeaflet">{{ leafletLoading ? '查找中…' : '查找说明书来源' }}</button>
       <view v-if="leafletSourceLinks.length" class="leaflet-options">
         <text class="batch-note">以下为域名筛选后的来源。可读取页面/PDF并生成简短摘要供核对；不会显示或保存整段原文。</text>
@@ -56,6 +57,7 @@
       <text v-if="batchOf" class="batch-note">这是一个独立新批次，不会给当前批次补货。请填写与药品身份一致的名称、规格、厂家和批准文号，再填写本批次库存、有效期和批号。</text>
       <view class="form-item"><text class="label">药品名称</text><input v-model="medicine.name" placeholder="如：阿司匹林肠溶片" /></view>
       <view class="form-item"><text class="label">个人用药用法（按医嘱）</text><input v-model="medicine.dose" placeholder="如：0.1g × 1片，饭后" /></view>
+      <leaflet-usage-fallback :personal-dose="medicine.dose" :usage="leafletUsageFallback" :loading="leafletUsageLoading" :error="leafletUsageError" @retry="lookupLeafletUsage" />
       <view class="form-item"><text class="label">库存数量（非百分比）</text><input v-model="medicine.stock" type="number" placeholder="清点实际数量，如：20" /></view>
       <view class="form-item"><text class="label">库存单位</text><input v-model="medicine.stock_unit" placeholder="如：片、瓶、袋；同一记录保持同一单位" /></view>
       <view class="form-item"><text class="label">规格</text><input v-model="medicine.specification" placeholder="按包装填写" /></view>
@@ -86,8 +88,13 @@
 import { createMedicine, getMedicine, updateMedicine, createMedicineBatch } from '@/services/modules/medicine.service.js'
 import { discoverLeaflet, previewLeafletSource as previewLeafletSourceApi, confirmLeafletSource, saveLeafletDraft } from '@/services/modules/leaflet.service.js'
 import { safeNavigateBack, smoothNavigateTo } from '@/utils/router.js'
+import OcrRegionCandidates from '@/components/OcrRegionCandidates.vue'
+import LeafletUsageFallback from '@/components/LeafletUsageFallback.vue'
+import leafletUsage from '@/mixins/leafletUsage.js'
 
 export default {
+  components: { OcrRegionCandidates, LeafletUsageFallback },
+  mixins: [leafletUsage],
   onLoad(options) {
     this.medicineId = options.id || ''
     this.batchOf = options.batchOf || ''
@@ -110,6 +117,7 @@ export default {
     return {
       medicineId: '', batchOf: '', loading: false, loadError: '', isSubmitting: false,
       scanMessage: '', scanConfidence: null, scanImagePath: '',
+      localRecognition: [],
       leafletLoading: false, leafletError: '', leafletSourceLinks: [], leafletSourcePreview: null,
       leafletSourceLoading: false, leafletSourceConfirming: false, leafletDraftSaved: false,
       leafletSectionNames: ['作用功效', '用法用量', '禁忌'],
@@ -125,15 +133,20 @@ export default {
     applyOcrResult() {
       const result = uni.getStorageSync('medicine_ocr_result')
       if (!result) return
+      this.resetLeafletUsage()
       uni.removeStorageSync('medicine_ocr_result')
       this.scanImagePath = result.imagePath || ''
       this.scanConfidence = Number(result.confidence) || 0
+      this.localRecognition = Array.isArray(result.localRecognition) ? result.localRecognition.slice(0, 3) : []
+      if (result.reviewReason === 'multiple_medicine_names' || result.fields?.some(field => field.reviewReason === 'multiple_medicine_names')) {
+        this.scanMessage = '检测到多个药品名称，未填入字段；请只拍摄一件药品并重新识别。'
+        return
+      }
       const values = {}
       const labelMap = {
-        name: ['药品名称', '通用名称', '商品名称'], dose: ['用法用量', '用法', '用量'],
-        specification: ['规格'], expire: ['有效期', '有效期至'],
-        manufacturer: ['生产企业', '生产厂家', '上市许可持有人', '委托生产企业', '制造商'],
-        approval_number: ['批准文号'], batch_number: ['批号', '产品批号']
+        name: ['药品名称', '通用名称', '商品名称'],
+        specification: ['规格'],
+        manufacturer: ['生产企业', '生产厂家', '制造商', '委托生产企业']
       }
       for (const [key, labels] of Object.entries(labelMap)) {
         values[key] = result.fields?.find(field => labels.includes(field.label))?.value || ''
@@ -141,8 +154,9 @@ export default {
       }
       this.medicine.imagePath = result.storedFile || this.medicine.imagePath || ''
       this.medicine.ocrOutputDir = result.outputDir || this.medicine.ocrOutputDir || ''
-      this.scanMessage = 'OCR 信息已核对并填入空白项；请继续核对，库存数量和单位需手动填写。'
-      if (this.medicine.name.trim()) this.findLeaflet()
+      this.scanMessage = values.name ? '身份候选已填入空白项，正在自动查询说明书；请核对药盒信息。'
+        : '未能可靠提取药名，请单独拍摄药盒正面或手动填写。'
+      if (values.name) return this.lookupLeafletUsage()
     },
     previewScanImage() {
       if (this.scanImagePath) uni.previewImage({ urls: [this.scanImagePath], current: this.scanImagePath })
@@ -150,6 +164,7 @@ export default {
     async findLeaflet() {
       const genericName = this.medicine.name.trim()
       if (!genericName || this.leafletLoading) return
+      this.resetLeafletUsage()
       this.leafletLoading = true
       this.leafletError = ''
       this.leafletSourceLinks = []

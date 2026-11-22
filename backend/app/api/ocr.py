@@ -5,11 +5,12 @@ from app.services.auth_service import get_current_user
 from app.schemas.models import OcrConfirmRequest, OcrConfirmResponse
 from app.services.ocr_service import OcrCapacityError, confirm_ocr_result, get_scan_job, submit_scan_job
 
-router = APIRouter(prefix="/ocr", tags=["ocr"])
+from app.api.member_context import member_context
+router = APIRouter(prefix="/ocr", tags=["ocr"], dependencies=[Depends(member_context)])
 
 
 @router.post("/reports/scan", status_code=status.HTTP_202_ACCEPTED)
-async def scan_report(
+def scan_report(
     source_type: str = Form(default="report"),
     file: UploadFile | None = File(default=None),
     user: UserProfile = Depends(get_current_user),
@@ -23,7 +24,7 @@ async def scan_report(
 
 
 @router.post("/medicines/scan", status_code=status.HTTP_202_ACCEPTED)
-async def scan_medicine(file: UploadFile | None = File(default=None), user: UserProfile = Depends(get_current_user)):
+def scan_medicine(file: UploadFile | None = File(default=None), user: UserProfile = Depends(get_current_user)):
     try:
         return submit_scan_job(file, source_type="medicine", owner_id=user.id)
     except OcrCapacityError as exc:

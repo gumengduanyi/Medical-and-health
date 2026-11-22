@@ -6,7 +6,9 @@ const STORAGE_KEYS = {
   healthProfile: 'health_profile',
   medicines: 'medicines',
   floatingActionPosition: 'floating_action_position',
+  pendingOcrJobs: 'pending_ocr_jobs',
   authToken: `${authStoragePrefix}auth_token`,
+  refreshToken: `${authStoragePrefix}refresh_token`,
   currentUser: `${authStoragePrefix}current_user`
 }
 

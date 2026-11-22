@@ -3,6 +3,7 @@ import re
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
+from app.schemas.ai import AnswerCard, FollowUpQuestion, Intent
 
 
 class AuthLoginRequest(BaseModel):
@@ -27,6 +28,13 @@ class AuthLoginResponse(BaseModel):
     access_token: str = Field(alias="accessToken")
     user: UserProfile
     expires_in: int = Field(alias="expiresIn")
+    refresh_token: str = Field(default="", alias="refreshToken")
+
+    model_config = {"populate_by_name": True}
+
+
+class AuthRefreshRequest(BaseModel):
+    refresh_token: str = Field(min_length=32, max_length=256, alias="refreshToken")
 
     model_config = {"populate_by_name": True}
 
@@ -41,6 +49,18 @@ class HealthProfile(BaseModel):
     allergy: str = ""
     disease: str = ""
     family_history: str = Field(default="", alias="familyHistory")
+    member_id: str | None = None
+    allergy_status: Literal['unknown', 'none', 'known'] = 'unknown'
+    disease_status: Literal['unknown', 'none', 'known'] = 'unknown'
+    family_history_status: Literal['unknown', 'none', 'known'] = 'unknown'
+    age_years: int | None = Field(default=None, ge=0, le=130, strict=True)
+    height_cm: float | None = Field(default=None, gt=0, le=260, allow_inf_nan=False)
+    weight_kg: float | None = Field(default=None, gt=0, le=500, allow_inf_nan=False)
+
+    @field_validator('age', 'height', 'weight', mode='before')
+    @classmethod
+    def unknown_legacy_number(cls, value):
+        return 0 if value is None or value == '' else value
 
     model_config = {"populate_by_name": True}
 
@@ -282,6 +302,7 @@ class OcrConfirmRequest(BaseModel):
     confirmed: bool = False
     record_date: str = Field(default="", alias="recordDate")
     source_type: str = Field(default="report", alias="sourceType")
+    review_reason: str = Field(default="", alias="reviewReason")
     title: str = ""
     fields: list[dict[str, Any]] = Field(default_factory=list)
     texts: list[str] = Field(default_factory=list)
@@ -421,6 +442,11 @@ class ChatResponse(BaseModel):
     sources: list[RagSource] = Field(default_factory=list)
     safety_notice: str = "回答仅供健康资料整理与风险提示，不替代医生诊断。"
     requires_clinician: bool = False
+    status: Literal['ready', 'empty', 'needs_clarification', 'unavailable', 'limited'] = 'ready'
+    intent: Intent = 'conversation'
+    cards: list[AnswerCard] = Field(default_factory=list)
+    questions: list[FollowUpQuestion] = Field(default_factory=list)
+    session_id: str = ''
 
 
 class MedicineMovementRequest(BaseModel):

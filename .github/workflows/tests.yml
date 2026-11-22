@@ -1,0 +1,72 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: fixture-root
+          MYSQL_DATABASE: health_optimization_test
+          MYSQL_USER: fixture
+          MYSQL_PASSWORD: fixture-password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1"
+          --health-interval=10s --health-timeout=5s --health-retries=15
+      redis:
+        image: redis:7.4.2-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=10s --health-timeout=5s --health-retries=5
+    env:
+      TEST_MYSQL_URL: mysql+pymysql://fixture:fixture-password@127.0.0.1:3306/health_optimization_test
+      TEST_REDIS_URL: redis://127.0.0.1:6379/0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - name: Install dependencies
+        run: python -m pip install -r backend/requirements.txt -r backend/requirements-migrations.txt -r backend/requirements-dev.txt
+      - name: Run backend tests
+        working-directory: backend
+        run: python -m pytest -q tests --disable-warnings
+      - name: Check high confidence, high severity static findings
+        run: python -m bandit -r backend/app -lll -iii
+      - name: Validate Compose configuration
+        env:
+          MYSQL_ROOT_PASSWORD: fixture-root
+          MYSQL_PASSWORD: fixture-password
+          AUTH_TOKEN_SECRET: fixture-secret-at-least-32-characters
+          DATABASE_URL: mysql+pymysql://fixture:fixture-password@mysql:3306/health_optimization_test
+        run: docker compose --profile cache --profile test config --quiet
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Run frontend tests
+        run: node --test frontend/tests/*.test.cjs

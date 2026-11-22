@@ -1,5 +1,5 @@
 import json
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 from urllib.error import URLError
 
@@ -20,7 +20,7 @@ from app.services import auth_service
 from app.services import notification_service as service
 
 OPENID = 'o' + 'A' * 27
-NOW = datetime.utcnow().replace(microsecond=0)
+NOW = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
 
 
 @pytest.fixture
@@ -209,3 +209,33 @@ def test_crash_after_send_intent_is_unknown_not_replayed(db):
         service.run_once(NOW)
     http.assert_not_called()
     assert service.history('owner')[0]['status'] == 'unknown'
+
+
+def test_reclaimed_preparing_attempt_cannot_reserve_budget_or_send(db, monkeypatch):
+    consent()
+
+    def lose_claim():
+        with db.begin() as session:
+            row = session.get(NotificationOutboxORM, service.event_id(item()))
+            row.status = 'retry'
+            row.attempts += 1
+        return 'fixture-token'
+
+    monkeypatch.setattr(service, '_access_token', lose_claim)
+    with patch.object(service, 'due_items', return_value=[item()]), patch.object(service, 'wechat_json') as http:
+        service.run_once(NOW)
+    http.assert_not_called()
+    assert service.subscription_status('owner', OPENID)['budgets']['template'] == 1
+    assert service.history('owner')[0]['status'] == 'retry'
+    service._finish(service.event_id(item()), 'accepted', attempt=1)
+    assert service.history('owner')[0]['status'] == 'retry'
+
+
+def test_future_due_event_is_not_selected_even_when_retry_time_has_passed(db):
+    with db.begin() as session:
+        session.add(NotificationOutboxORM(id='future', owner_id='owner', template_id='template', kind='dose',
+            entity_id='plan', due_at=NOW + timedelta(days=1), status='pending', attempts=0,
+            budget_reserved=False, next_attempt_at=NOW, updated_at=NOW))
+    with patch.object(service, 'due_items', return_value=[]), patch.object(service, 'wechat_json') as http:
+        assert service.run_once(NOW) == 0
+    http.assert_not_called()

@@ -6,7 +6,8 @@ from app.schemas.models import ReportCreateRequest, ReportCreateResponse, Report
 from app.services.auth_service import get_current_user
 from app.services.report_service import create_report, delete_report, export_report, get_report, list_reports, update_report
 
-router = APIRouter(prefix="/reports", tags=["reports"])
+from app.api.member_context import member_context
+router = APIRouter(prefix="/reports", tags=["reports"], dependencies=[Depends(member_context)])
 
 
 @router.get("", response_model=list[ReportListItem])

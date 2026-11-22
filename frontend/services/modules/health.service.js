@@ -1,6 +1,5 @@
-import { API_CONFIG, API_ENDPOINTS } from '@/config/api.config.js'
-import { request } from '@/services/request.js'
-import { getAuthToken } from '@/store/user.js'
+import { API_ENDPOINTS } from '@/config/api.config.js'
+import { downloadFile, request } from '@/services/request.js'
 
 export function getHealthProfile() {
   return request({ url: API_ENDPOINTS.health.profile })
@@ -35,22 +34,7 @@ export function getReport(id) {
 }
 
 export function downloadPrivateFile(path) {
-  const url = /^https?:\/\//.test(path)
-    ? path
-    : path.startsWith('/api/')
-      ? `${API_CONFIG.baseURL.replace(/\/api$/, '')}${path}`
-      : `${API_CONFIG.baseURL}${path}`
-  return new Promise((resolve, reject) => {
-    uni.downloadFile({
-      url,
-      header: { Authorization: `Bearer ${getAuthToken()}` },
-      success(response) {
-        if (response.statusCode === 200 && response.tempFilePath) resolve(response.tempFilePath)
-        else reject(new Error('文件下载失败'))
-      },
-      fail(error) { reject(new Error(error.errMsg || '文件下载失败')) }
-    })
-  })
+  return downloadFile({ url: path })
 }
 
 export function downloadReportExport(id) {

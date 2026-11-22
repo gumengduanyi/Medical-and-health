@@ -1,7 +1,7 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
-from app.schemas.models import AuthLoginRequest, AuthLoginResponse, UserProfile
-from app.services.auth_service import get_current_user, login_with_wechat
+from app.schemas.models import AuthLoginRequest, AuthLoginResponse, AuthRefreshRequest, UserProfile
+from app.services.auth_service import get_current_user, login_with_wechat, refresh_auth_session, revoke_auth_session
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -17,5 +17,11 @@ def me(user: UserProfile = Depends(get_current_user)):
 
 
 @router.post("/logout")
-def logout():
+def logout(request: Request, user: UserProfile = Depends(get_current_user)):
+    revoke_auth_session(request.headers["authorization"].partition(" ")[2])
     return {"message": "已退出登录"}
+
+
+@router.post("/refresh", response_model=AuthLoginResponse)
+def refresh(payload: AuthRefreshRequest):
+    return refresh_auth_session(payload.refresh_token)

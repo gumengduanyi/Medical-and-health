@@ -65,10 +65,15 @@ def test_medicine_scan_uses_plain_text_ocr_without_ppstructure(tmp_path, monkeyp
     assert result["layout"] == []
     assert result["page"] == {"width": 1200, "height": 800, "angle": None}
     assert result["outputDir"].endswith("plain-ocr")
-    assert "纯文本识别" in result["message"]
+    assert "规格、厂家候选" in result["message"]
+    assert result["fields"] == [
+        {"label": "药品名称", "value": "测试片", "status": "pending"},
+        {"label": "规格", "value": "10mg", "status": "pending"},
+    ]
+    assert result["extractionScope"] == "medicine_identity"
 
 
-def test_ocr_api_returns_retryable_unavailable_when_queue_is_full(monkeypatch):
+def test_ocr_api_returns_retryable_unavailable_when_queue_is_full(monkeypatch, member_api_db):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from app.api import ocr
@@ -91,44 +96,50 @@ def test_ocr_api_returns_retryable_unavailable_when_queue_is_full(monkeypatch):
     assert response.json()["detail"] == "OCR busy"
 
 
-def test_ocr_queue_rejects_overload_before_saving_upload(monkeypatch):
+def test_ocr_queue_rejects_overload_before_saving_upload(monkeypatch, member_api_db):
     from app.services import ocr_service
+    from app.db.models import OcrJobORM
+    from app.db import session as db_session
 
-    class BusySlots:
-        def acquire(self, blocking=False):
-            assert blocking is False
-            return False
+    with db_session.SessionLocal.begin() as session:
+        for index in range(2):
+            session.add(OcrJobORM(id=f"busy-{index}", owner_id="owner", member_id="member",
+                                  source_type="medicine", image_filename=f"asset-{index}",
+                                  original_filename="box.png", status="queued", created_at=ocr_service._db_now(session),
+                                  lease_token="", attempts=0, result_json="", error=""))
 
-    monkeypatch.setattr(ocr_service, "OCR_JOB_SLOTS", BusySlots())
     monkeypatch.setattr(ocr_service, "_save_upload", lambda _: (_ for _ in ()).throw(AssertionError("overloaded requests must not save uploads")))
 
     try:
-        ocr_service.submit_scan_job(None)
+        ocr_service.submit_scan_job(None, owner_id="owner")
     except ocr_service.OcrCapacityError as error:
         assert "稍后重试" in str(error)
     else:
         raise AssertionError("expected OCR queue overload error")
 
 
-def test_ocr_slot_is_released_after_failed_job(monkeypatch):
-    from pathlib import Path
+def test_ocr_failure_is_persisted_and_readable(monkeypatch, member_api_db):
     from app.services import ocr_service
+    from app.db.models import OcrJobORM
+    from app.db import session as db_session
+    from datetime import timedelta
+    from threading import Event
+    from app.db.member_scope import self_member_id
 
-    class Slots:
-        released = 0
-        def release(self):
-            self.released += 1
-
-    slots = Slots()
-    jobs = {"job": {"status": "queued"}}
-    monkeypatch.setattr(ocr_service, "OCR_JOB_SLOTS", slots)
-    monkeypatch.setattr(ocr_service, "OCR_JOBS", jobs)
-    monkeypatch.setattr(ocr_service, "_scan_image_path", lambda *_args: (_ for _ in ()).throw(RuntimeError("OCR failed")))
-
-    ocr_service._run_scan_job("job", Path("unused.jpg"), "unused.jpg", "medicine")
-
-    assert slots.released == 1
-    assert jobs["job"]["status"] == "failed"
+    with db_session.SessionLocal.begin() as session:
+        now = ocr_service._db_now(session)
+        session.add(OcrJobORM(id="job", owner_id="owner", member_id=self_member_id("owner"), source_type="medicine",
+                              image_filename="asset", original_filename="box.png", status="processing",
+                              created_at=now, lease_until=now + timedelta(minutes=2), lease_token="token",
+                              attempts=1, result_json="", error=""))
+    claim = {"id": "job", "token": "token", "image_path": "asset", "original_filename": "box.png", "source_type": "medicine"}
+    monkeypatch.setattr(ocr_service, "OCR_WORKER_STOP", Event())
+    monkeypatch.setattr(ocr_service, "_scan_image_path", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("private path")))
+    ocr_service._run_persisted_job(claim)
+    assert ocr_service.get_scan_job("job", "owner")["status"] == "failed"
+    assert "private path" not in ocr_service.get_scan_job("job", "owner")["error"]
+    with db_session.SessionLocal() as session:
+        assert ocr_service._queue_capacity_available(session)
 
 
 def test_table_prefers_engine_html_over_saved_copy(tmp_path):
@@ -271,11 +282,13 @@ def test_medicine_strength_does_not_come_from_unrelated_number():
     assert not any(f['label'] == '规格' for f in fields)
 
 
-def test_ocr_job_result_is_scoped_to_creating_user(monkeypatch):
+def test_ocr_job_result_is_scoped_to_creating_user(monkeypatch, member_api_db):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from app.api import ocr
     from app.schemas.models import UserProfile
+    from app.db import session as db_session
+    from app.db.models import OcrJobORM
     from app.services import ocr_service
     from app.services.auth_service import get_current_user
 
@@ -283,7 +296,12 @@ def test_ocr_job_result_is_scoped_to_creating_user(monkeypatch):
     app.include_router(ocr.router, prefix='/api')
     owner = {'id': 'owner-a'}
     app.dependency_overrides[get_current_user] = lambda: UserProfile(id=owner['id'])
-    monkeypatch.setattr(ocr_service, 'OCR_JOBS', {'job-a': {'_owner_id': 'owner-a', 'jobId': 'job-a', 'status': 'succeeded', 'result': {'texts': ['private']}}})
+    from app.db.member_scope import self_member_id
+    with db_session.SessionLocal.begin() as session:
+        session.add(OcrJobORM(id="job-a", owner_id="owner-a", member_id=self_member_id("owner-a"),
+                              source_type="medicine", image_filename="asset", original_filename="box.png",
+                              status="succeeded", created_at=ocr_service._db_now(session), completed_at=ocr_service._db_now(session),
+                              lease_token="", attempts=1, result_json='{"texts":["private"]}', error=""))
     client = TestClient(app)
     assert client.get('/api/ocr/jobs/job-a').status_code == 200
     owner['id'] = 'owner-b'

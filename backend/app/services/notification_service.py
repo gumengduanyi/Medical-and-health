@@ -172,14 +172,15 @@ def _access_token() -> str:
     return _token["value"]
 
 
-def _finish(event: str, state: str, code: str = "", retry: bool = False) -> None:
+def _finish(event: str, state: str, code: str = "", retry: bool = False, attempt: int | None = None) -> None:
     with SessionLocal() as session:
-        row = session.get(NotificationOutboxORM, event)
-        if row is None:
+        row = session.scalar(select(NotificationOutboxORM).where(NotificationOutboxORM.id == event).with_for_update())
+        if row is None or (attempt is not None and (row.attempts != attempt or row.status not in ("preparing", "sending"))):
+            logger.info("Stale notification completion ignored")
             return
         row.status = "retry" if retry and row.attempts < settings.notification_max_attempts else state
         row.error_code = code[:64]
-        row.updated_at = datetime.utcnow()
+        row.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
         row.next_attempt_at = row.updated_at + timedelta(seconds=min(3600, 30 * 2 ** row.attempts))
         session.commit()
 
@@ -194,33 +195,40 @@ def dispatch(event: str, now: datetime) -> None:
         # A single compare-and-swap prevents two workers from sending the same event.
         claimed = session.execute(update(NotificationOutboxORM).where(
             NotificationOutboxORM.id == event, NotificationOutboxORM.status.in_(["pending", "retry"]),
-            NotificationOutboxORM.next_attempt_at <= now
+            NotificationOutboxORM.next_attempt_at <= now, NotificationOutboxORM.due_at <= now
         ).values(status="preparing", updated_at=now, attempts=NotificationOutboxORM.attempts + 1))
         if not claimed.rowcount:
             session.rollback()
             return
         session.commit()
         row = session.get(NotificationOutboxORM, event)
+        claimed_attempt = row.attempts
+
+        def finish(state, code="", retry=False):
+            _finish(event, state, code, retry, attempt=claimed_attempt)
+
         user = session.get(UserORM, row.owner_id)
         if not user or not availability(user.openid)["enabled"] or templates.get(row.kind) != row.template_id:
-            _finish(event, "cancelled", "disabled_or_invalid_owner")
+            finish("cancelled", "disabled_or_invalid_owner")
             return
         openid, kind, template_id, due_at = user.openid, row.kind, row.template_id, row.due_at
-        claimed_attempt = row.attempts
     if not _still_due(event, now):
-        _finish(event, "cancelled", "source_inactive")
+        finish("cancelled", "source_inactive")
         return
     try:
         token = _access_token()
     except (OSError, ValueError, error.URLError):
-        _finish(event, "failed", "token_unavailable", retry=True)
+        finish("failed", "token_unavailable", retry=True)
         return
     # Recheck the active plan after acquiring credentials, before consuming consent.
-    if not settings.notifications_enabled or not _still_due(event, datetime.utcnow()):
-        _finish(event, "cancelled", "source_inactive")
+    if not settings.notifications_enabled or not _still_due(event, datetime.now(timezone.utc).replace(tzinfo=None)):
+        finish("cancelled", "source_inactive")
         return
     with SessionLocal() as session:
-        row = session.get(NotificationOutboxORM, event)
+        row = session.scalar(select(NotificationOutboxORM).where(NotificationOutboxORM.id == event).with_for_update())
+        if row is None or row.status != "preparing" or row.attempts != claimed_attempt:
+            logger.warning("Notification claim no longer belongs to this attempt; send skipped")
+            return
         if not row.budget_reserved:
             reserved = session.execute(update(SubscriptionBudgetORM).where(
                 SubscriptionBudgetORM.owner_id == row.owner_id,
@@ -237,7 +245,7 @@ def dispatch(event: str, now: datetime) -> None:
             row.budget_reserved = True
         # Commit intent before any send: crashes from here are unknown, not retryable.
         row.status = "sending"
-        row.updated_at = datetime.utcnow()
+        row.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
         session.commit()
     generic = {"title": "服药提醒" if kind == "dose" else "药箱提醒",
                "message": "请打开小程序查看提醒", "time": due_at.strftime("%Y-%m-%d %H:%M")}
@@ -247,15 +255,15 @@ def dispatch(event: str, now: datetime) -> None:
                              {"touser": openid, "template_id": template_id, "page": settings.notification_page,
                               "data": data, "miniprogram_state": "formal", "lang": "zh_CN"})
     except (OSError, ValueError, error.URLError):
-        _finish(event, "unknown", "send_outcome_unknown")
+        finish("unknown", "send_outcome_unknown")
         return
     code = result.get("errcode")
     if code == 0:
-        _finish(event, "accepted")
+        finish("accepted")
     elif code in (40001, 40014, 42001, -1, 45009, 45011):
         if code in (40001, 40014, 42001):
             _token.update(value="", expires=0.0)
-        _finish(event, "failed", str(code), retry=True)
+        finish("failed", str(code), retry=True)
     elif isinstance(code, int):
         if code == 43101:
             with SessionLocal() as session:
@@ -263,13 +271,13 @@ def dispatch(event: str, now: datetime) -> None:
                     SubscriptionBudgetORM.owner_id == row.owner_id,
                     SubscriptionBudgetORM.template_id == template_id).values(remaining=0))
                 session.commit()
-        _finish(event, "failed", str(code))
+        finish("failed", str(code))
     else:
-        _finish(event, "unknown", "invalid_send_response")
+        finish("unknown", "invalid_send_response")
 
 
 def run_once(now: datetime | None = None) -> int:
-    now = _utc(now or datetime.utcnow())
+    now = _utc(now or datetime.now(timezone.utc))
     templates, _ = _config()
     if not settings.notifications_enabled or not templates or not settings.wechat_app_id or not settings.wechat_app_secret:
         return 0
@@ -295,8 +303,9 @@ def run_once(now: datetime | None = None) -> int:
                 session.rollback()
     with SessionLocal() as session:
         events = list(session.scalars(select(NotificationOutboxORM.id).where(
-            NotificationOutboxORM.status.in_(["pending", "retry"]), NotificationOutboxORM.next_attempt_at <= now
-        ).order_by(NotificationOutboxORM.due_at).limit(100)))
+            NotificationOutboxORM.status.in_(["pending", "retry"]), NotificationOutboxORM.next_attempt_at <= now,
+            NotificationOutboxORM.due_at <= now
+        ).order_by(NotificationOutboxORM.due_at, NotificationOutboxORM.id).limit(settings.notification_batch_size)))
     for event in events:
         try:
             dispatch(event, now)

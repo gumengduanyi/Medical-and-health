@@ -9,7 +9,8 @@ export const API_CONFIG = {
   baseURL: IS_DEVELOPMENT ? 'http://127.0.0.1:18000/api' : 'http://172.20.10.2:8000/api',
   timeout: 15000,
   aiTimeout: 180000,
-  uploadTimeout: 600000
+  uploadTimeout: 600000,
+  ocrMaxSide: 2400
 }
 
 export const API_ENDPOINTS = {
@@ -73,6 +74,7 @@ export const API_ENDPOINTS = {
   auth: {
     wechatLogin: '/auth/wechat-login',
     me: '/auth/me',
+    refresh: '/auth/refresh',
     logout: '/auth/logout'
   }
 }
