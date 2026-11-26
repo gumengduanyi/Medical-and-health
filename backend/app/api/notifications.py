@@ -2,8 +2,8 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field, StrictBool
 
 from app.schemas.models import UserProfile
-from app.services.auth_service import get_current_user
-from app.services import notification_service as service
+from app.services.auth.auth_service import get_current_user
+from app.services.notifications import notification_service as service
 
 router = APIRouter(prefix="/notifications", tags=["notifications"])
 

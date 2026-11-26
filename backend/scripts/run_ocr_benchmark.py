@@ -26,7 +26,7 @@ from pathlib import Path
 import sys
 from scripts.run_ocr_benchmark import failure_code
 try:
-    from app.services.ocr_service import _scan_image_path
+    from app.services.ocr.ocr_service import _scan_image_path
     result = _scan_image_path(Path(sys.argv[1]), source_type=sys.argv[2])
     output = {"fields": result["fields"], "texts": result["texts"]}
 except Exception as exc:

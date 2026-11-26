@@ -12,14 +12,17 @@ from sqlalchemy.orm import sessionmaker
 from app.api import health, reports, upload, visits
 from app.db import session as db_session
 from app.schemas.models import UserProfile
-from app.services import data_store, report_service, visit_service
-from app.services.auth_service import get_current_user
+from app.services.platform import data_store
+from app.services.reports import report_service
+from app.services.health import visit_service
+from app.services.auth.auth_service import get_current_user
 
 
 def test_authenticated_profile_upload_report_visit_flow_and_owner_isolation(monkeypatch, tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / (uuid4().hex + '.db')}")
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     monkeypatch.setattr(db_session, 'engine', engine)
+    monkeypatch.setattr(db_session, 'SessionLocal', factory)
     monkeypatch.setattr(data_store, 'SessionLocal', factory)
     monkeypatch.setattr(report_service, 'SessionLocal', factory)
     monkeypatch.setattr(visit_service, 'SessionLocal', factory)

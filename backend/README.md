@@ -44,7 +44,8 @@
 **首次建库或旧库升级应先按 [迁移流程](docs/MIGRATIONS.md#执行流程) 显式迁移，再启动 API。** 普通 `up` 不会替代数据库升级；共享数据库的服务必须一起停写、一起兼容升级。
 
 ```bash
-docker compose up -d --build mysql qdrant searxng ocr-worker backend
+docker compose build backend ocr-worker notification-worker
+docker compose up -d mysql qdrant searxng ocr-worker backend
 docker compose ps
 curl --fail http://127.0.0.1:8000/api/ping
 ```
@@ -81,7 +82,7 @@ cp .env.example .env
 uvicorn app.main:app --host 0.0.0.0 --port 8000 --loop asyncio --http h11 --workers 1 --no-access-log
 ```
 
-本机 PaddleOCR 使用 `OCR_PYTHON` 指定的独立环境；仅安装 API 依赖不代表已具备 OCR 模型和运行库。本机 API 默认内嵌 OCR consumer；设置 `OCR_WORKER_ENABLED=false` 后需另外运行 `python -m app.ocr_queue_worker`。正式环境已迁移至 `0004_ocr_jobs`；当前源码要求 `0005_runtime_controls` 才能启动，但迁移前不能启动新镜像。认证和限流表由下一次显式迁移创建。
+本机 PaddleOCR 使用单独环境：`pip install -r requirements-ocr.txt` 后，将 `OCR_PYTHON` 指向该环境；仅安装 API 依赖不代表已具备 OCR 模型和运行库。Compose 使用 `ocr-worker` 构建目标承载 OCR，API 使用 `api` 目标，不再把 PaddleOCR 和 `sentence-transformers` 装进 API 镜像。可选 reranker 需额外安装 `requirements-reranker.txt` 并预置模型缓存。正式环境已迁移至 `0004_ocr_jobs`；当前源码要求 `0005_runtime_controls` 才能启动，但迁移前不能启动新镜像。
 
 ### AI 配置要点
 
@@ -155,5 +156,7 @@ OpenAPI：`http://127.0.0.1:8000/docs`。除健康检查等明确公开接口外
 node --test frontend/tests/*.test.cjs
 git diff --check
 ```
+
+测试会覆盖 `backend/app/services/<domain>/` 的领域包路径。移动服务文件或前端页面时，必须同步更新测试、`pages.json`、路由常量和文档；本地运行数据位于 `backend/runtime`、`backend/uploads`，已在 Git 和 VS Code 搜索中排除。
 
 后端测试在导入业务服务前使用独立 SQLite；使用 Compose 测试 API 前确认容器已按当前配置重建。VM 行为测试不替代 HBuilderX 编译、微信登录或真机验收。

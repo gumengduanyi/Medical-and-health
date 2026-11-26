@@ -8,7 +8,9 @@ from sqlalchemy.orm import sessionmaker
 from app.db import session as db_session
 from app.db.models import MedicalRecordORM, MedicalRecordItemORM, ReportORM, VisitRecordORM
 from app.schemas.models import HealthProfile, Medicine
-from app.services import ai_data_tools, data_store, medicine_management
+from app.services.ai import ai_data_tools
+from app.services.platform import data_store
+from app.services.medicines import medicine_management
 
 
 @pytest.fixture
@@ -222,8 +224,8 @@ def test_authenticated_chat_api_reads_database_not_client_identity_or_vectors(da
     from fastapi.testclient import TestClient
     from app.api import ai
     from app.schemas.models import UserProfile
-    from app.services import rag_service
-    from app.services.auth_service import get_current_user
+    from app.services.ai import rag_service
+    from app.services.auth.auth_service import get_current_user
 
     add_result(database, 'mine-api', 'owner-a', '2026-11-01', '5.1')
     add_result(database, 'other-api', 'owner-b', '2026-11-12', '99.9')
@@ -239,7 +241,7 @@ def test_authenticated_chat_api_reads_database_not_client_identity_or_vectors(da
         assert [row['record_id'] for row in results] == ['mine-api']
         assert 'profile_id' not in context
         return 'Fixture confirmed value 5.1 [E1]'
-    monkeypatch.setattr(rag_service, '_call_ollama_chat', respond)
+    monkeypatch.setattr(rag_service, '_call_local_chat', respond)
     app = FastAPI()
     app.include_router(ai.router, prefix='/api')
     app.dependency_overrides[get_current_user] = lambda: UserProfile(id='owner-a')

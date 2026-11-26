@@ -16,8 +16,8 @@ from app.db.models import UserORM
 from app.db.notification_models import NotificationOutboxORM, SubscriptionBudgetORM
 from app.db.session import Base
 from app.schemas.models import AuthLoginRequest
-from app.services import auth_service
-from app.services import notification_service as service
+from app.services.auth import auth_service
+from app.services.notifications import notification_service as service
 
 OPENID = 'o' + 'A' * 27
 NOW = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)

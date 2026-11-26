@@ -1,5 +1,5 @@
 from app.schemas.models import LeafletDiscoverRequest
-from app.services.leaflet_service import (
+from app.services.leaflets.leaflet_service import (
     BaikeBrowser,
     BaikeReadResult,
     _match_baike_identity,
@@ -92,7 +92,7 @@ def test_match_identity_reports_matches_and_mismatches():
 
 def test_discover_preserves_browser_failure_status(monkeypatch):
     monkeypatch.setattr(
-        "app.services.leaflet_service._read_baike_page",
+        "app.services.leaflets.leaflet_service._read_baike_page",
         lambda _: BaikeReadResult(
             text="",
             final_url="https://baike.baidu.com/item/example",
@@ -119,7 +119,7 @@ def test_browser_read_stops_on_verification_without_retry(monkeypatch):
 def test_search_filters_untrusted_urls_and_ranks_exact_name(monkeypatch):
     import io
     import json
-    from app.services import leaflet_search
+    from app.services.leaflets import leaflet_search
 
     class SearchResponse(io.BytesIO):
         def __enter__(self):
@@ -145,7 +145,7 @@ def test_search_filters_untrusted_urls_and_ranks_exact_name(monkeypatch):
 
 
 def test_discover_returns_no_candidate_when_allowlisted_source_links_are_missing(monkeypatch):
-    from app.services import leaflet_service
+    from app.services.leaflets import leaflet_service
 
     monkeypatch.setattr(leaflet_service, 'search_source_links', lambda *_args: [])
     monkeypatch.setattr(
@@ -163,7 +163,7 @@ def test_discover_returns_no_candidate_when_allowlisted_source_links_are_missing
 
 def test_discover_rejects_redirected_page(monkeypatch):
     import pytest
-    from app.services import leaflet_service
+    from app.services.leaflets import leaflet_service
     monkeypatch.setattr(leaflet_service._BAIKE_BROWSER, 'read', lambda _: BaikeReadResult('测试药\n作用功效\n文本', 'https://evil.test/page', 'ok', b'html'))
     with pytest.raises(ValueError, match='非百度百科'):
         leaflet_service._baike_candidate(LeafletDiscoverRequest(generic_name='测试药'), page_url='https://baike.baidu.com/item/test/1')
@@ -172,7 +172,8 @@ def test_discover_rejects_redirected_page(monkeypatch):
 def test_official_source_links_are_filtered_and_never_importable(monkeypatch):
     import io
     import json
-    from app.services import leaflet_search, leaflet_service
+    from app.services.leaflets import leaflet_search
+    from app.services.leaflets import leaflet_service
 
     class SearchResponse(io.BytesIO):
         def __enter__(self):
@@ -204,7 +205,8 @@ def test_source_search_uses_manufacturer_with_name_and_strength(monkeypatch):
     import io
     import json
     from urllib.parse import parse_qs, urlsplit
-    from app.services import leaflet_search, leaflet_service
+    from app.services.leaflets import leaflet_search
+    from app.services.leaflets import leaflet_service
 
     requests = []
 
@@ -231,7 +233,7 @@ def test_source_search_retries_official_site_when_full_identity_finds_nothing(mo
     import io
     import json
     from urllib.parse import parse_qs, urlsplit
-    from app.services import leaflet_search
+    from app.services.leaflets import leaflet_search
 
     queries = []
 
@@ -259,7 +261,7 @@ def test_source_search_uses_chinese_official_fallback_and_bounds_failures(monkey
     import io
     import json
     from urllib.parse import parse_qs, urlsplit
-    from app.services import leaflet_search
+    from app.services.leaflets import leaflet_search
 
     queries = []
 

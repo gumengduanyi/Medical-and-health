@@ -1,6 +1,6 @@
 import pytest
 
-from app.services.ocr_service import _extract_medicine_fields
+from app.services.ocr.ocr_service import _extract_medicine_fields
 
 
 def values(texts):
@@ -201,8 +201,8 @@ def test_number_or_strength_alone_is_not_a_labelled_name():
 @pytest.mark.parametrize('dose_text', [None, 'Directions: See leaflet'])
 def test_confirmation_preserves_identity_and_batch_without_strength_as_dose(monkeypatch, dose_text):
     from app.schemas.models import OcrConfirmRequest
-    from app.services import medicine_management
-    from app.services.ocr_service import confirm_ocr_result
+    from app.services.medicines import medicine_management
+    from app.services.ocr.ocr_service import confirm_ocr_result
 
     texts = ['藥品名稱：測試錠', '規格：10mg', '製造商：測試藥廠',
              '許可證字號：TEST123', '批號：B123']

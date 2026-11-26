@@ -6,7 +6,9 @@ from sqlalchemy.orm import sessionmaker
 from app.db import session as db_session
 from app.db.models import ReportORM
 from app.schemas.models import MedicalRecord, MedicalRecordItem, RagSource
-from app.services import ai_data_tools, data_store, rag_service
+from app.services.ai import ai_data_tools
+from app.services.platform import data_store
+from app.services.ai import rag_service
 
 
 def test_report_database_evidence_is_owner_scoped_and_carries_original_provenance(monkeypatch, tmp_path):
@@ -105,7 +107,7 @@ def test_personal_report_answer_returns_only_its_report_citation(monkeypatch):
         captured.update(message=message, profile_chunk=profile_chunk, evidence=evidence)
         return "这份已确认报告中的空腹血糖为 7.0 mmol/L，报告参考范围是 3.9-6.1 [E1]。"
 
-    monkeypatch.setattr(rag_service, "_call_ollama_chat", generate)
+    monkeypatch.setattr(rag_service, "_call_local_chat", generate)
     monkeypatch.setattr(rag_service.settings, "local_llm_enabled", True)
     response = rag_service.generate_health_reply("我的空腹血糖报告值是多少？", owner_id="owner-a")
 
@@ -131,15 +133,15 @@ def test_uncited_statements_are_removed_while_cited_statements_survive(monkeypat
             ]}
             return json.dumps({"message": {"content": json.dumps(content, ensure_ascii=False)}}).encode()
 
-    monkeypatch.setattr(rag_service._LOCAL_HTTP_OPENER, "open", lambda *_args, **_kwargs: FakeResponse())
+    monkeypatch.setattr(rag_service.llm_client.OPENER, "open", lambda *_args, **_kwargs: FakeResponse())
     source = RagSource(id="r1", title="报告来源", source_type="report_metric", excerpt="指标值",
                        metadata={"citation_id": "E1"})
     profile = rag_service.RagChunk(id="p", title="无个人资料", source_type="context", content="", metadata={})
-    answer = rag_service._call_ollama_chat(
+    answer = rag_service._call_local_chat(
         "报告如何", profile, [{"citation_id": "E1", "source": source, "content": "指标值"}], []
     )
 
-    assert answer == "有来源支持的指标事实。 [E1]\n第二条同来源陈述。 [E1]"
+    assert answer == "有来源支持的指标事实 [E1]。\n第二条同来源陈述 [E1]。"
     assert "未绑定来源" not in answer
     assert len(rag_service._bind_cited_sources(answer, [{"citation_id": "E1", "source": source}])) == 1
 
@@ -164,7 +166,7 @@ def test_qwen_prompt_contains_history_and_web_search_excerpt(monkeypatch):
         captured["timeout"] = timeout
         return FakeResponse()
 
-    monkeypatch.setattr(rag_service._LOCAL_HTTP_OPENER, "open", fake_open)
+    monkeypatch.setattr(rag_service.llm_client.OPENER, "open", fake_open)
     source = RagSource(
         id="web-1", title="监管指南", source_type="web", excerpt="网页检索摘要：监测并记录指标。",
         metadata={"citation_id": "E1", "url": "https://example.gov.cn/guide", "trusted_domain": True},
@@ -172,12 +174,12 @@ def test_qwen_prompt_contains_history_and_web_search_excerpt(monkeypatch):
     profile = rag_service.RagChunk(
         id="profile", title="未使用个人档案", source_type="context", content="不提供个人资料。", metadata={}
     )
-    result = rag_service._call_ollama_chat(
+    result = rag_service._call_local_chat(
         "继续解释", profile, [{"citation_id": "E1", "source": source, "content": source.excerpt}],
         [{"role": "user", "content": "刚才说的指标怎么记录？"}],
     )
 
-    assert result == "根据摘要。 [E1]"
+    assert result == "根据摘要 [E1]。"
     messages = captured["payload"]["messages"]
     assert messages[1] == {"role": "user", "content": "刚才说的指标怎么记录？"}
     assert "此前对话（按时间顺序）" in messages[2]["content"]

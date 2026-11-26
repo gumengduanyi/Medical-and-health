@@ -12,8 +12,8 @@ from sqlalchemy.pool import StaticPool
 
 from app.db.models import ReportORM
 from app.schemas.models import ReportCreateRequest
-from app.services import report_service
-from app.services.health_workflows import analyze_trends
+from app.services.reports import report_service
+from app.services.health.health_workflows import analyze_trends
 
 
 def test_report_requires_confirmation_and_valid_date():

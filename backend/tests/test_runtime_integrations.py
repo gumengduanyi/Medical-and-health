@@ -14,7 +14,8 @@ from app.core.config import settings
 from app.db import session as database
 from app.db.migrations import check_revision, config, upgrade
 from app.schemas.models import AuthLoginRequest
-from app.services import auth_service, shared_cache
+from app.services.auth import auth_service
+from app.services.ai import shared_cache
 
 
 def test_mysql_migration_refresh_and_account_quota_are_atomic(monkeypatch):

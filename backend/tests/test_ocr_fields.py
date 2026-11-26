@@ -1,4 +1,4 @@
-from app.services.ocr_service import (
+from app.services.ocr.ocr_service import (
     _extract_medicine_fields, _extract_report_fields, _extract_texts, _fields_from_table_html,
     _extract_table_fields, _scan_image_path,
 )
@@ -23,7 +23,7 @@ def test_table_requires_headers_and_skips_unsupported_spans():
 
 
 def test_table_files_preserve_headers_and_feed_scan(tmp_path, monkeypatch):
-    from app.services import ocr_service
+    from app.services.ocr import ocr_service
     content = '<html><body><table><tr><td>项目</td><td>结果</td><td>单位</td></tr><tr><td>胃泌素-17</td><td>1.70</td><td>pmol/L</td></tr></table></body></html>'
     path = tmp_path / 'table.html'
     path.write_text(content, encoding='utf-8')
@@ -42,7 +42,7 @@ def test_table_files_preserve_headers_and_feed_scan(tmp_path, monkeypatch):
 
 
 def test_medicine_scan_uses_plain_text_ocr_without_ppstructure(tmp_path, monkeypatch):
-    from app.services import ocr_service
+    from app.services.ocr import ocr_service
 
     monkeypatch.setattr(ocr_service, "_run_text_ocr", lambda image: {
         "raw": [{
@@ -63,7 +63,7 @@ def test_medicine_scan_uses_plain_text_ocr_without_ppstructure(tmp_path, monkeyp
     assert result["texts"] == ["药品名称：测试片", "规格：10mg"]
     assert result["fields"][0]["value"] == "测试片"
     assert result["layout"] == []
-    assert result["page"] == {"width": 1200, "height": 800, "angle": None}
+    assert result["page"] == {"width": 1200, "height": 800, "angle": None, "rotation": 0}
     assert result["outputDir"].endswith("plain-ocr")
     assert "规格、厂家候选" in result["message"]
     assert result["fields"] == [
@@ -77,17 +77,17 @@ def test_ocr_api_returns_retryable_unavailable_when_queue_is_full(monkeypatch, m
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from app.api import ocr
-    from app.services.ocr_service import OcrCapacityError
+    from app.services.ocr.ocr_service import OcrCapacityError
 
     app = FastAPI()
     app.include_router(ocr.router, prefix="/api")
     from app.schemas.models import UserProfile
-    from app.services.auth_service import get_current_user
+    from app.services.auth.auth_service import get_current_user
     app.dependency_overrides[get_current_user] = lambda: UserProfile(id="ocr-owner")
     monkeypatch.setattr(ocr, "submit_scan_job", lambda *_args, **_kwargs: (_ for _ in ()).throw(OcrCapacityError("OCR busy")))
 
     from app.schemas.models import UserProfile
-    from app.services.auth_service import get_current_user
+    from app.services.auth.auth_service import get_current_user
     app.dependency_overrides[get_current_user] = lambda: UserProfile(id="ocr-owner")
     response = TestClient(app).post("/api/ocr/medicines/scan", files={"file": ("box.png", b"image", "image/png")})
 
@@ -97,7 +97,7 @@ def test_ocr_api_returns_retryable_unavailable_when_queue_is_full(monkeypatch, m
 
 
 def test_ocr_queue_rejects_overload_before_saving_upload(monkeypatch, member_api_db):
-    from app.services import ocr_service
+    from app.services.ocr import ocr_service
     from app.db.models import OcrJobORM
     from app.db import session as db_session
 
@@ -119,7 +119,7 @@ def test_ocr_queue_rejects_overload_before_saving_upload(monkeypatch, member_api
 
 
 def test_ocr_failure_is_persisted_and_readable(monkeypatch, member_api_db):
-    from app.services import ocr_service
+    from app.services.ocr import ocr_service
     from app.db.models import OcrJobORM
     from app.db import session as db_session
     from datetime import timedelta
@@ -153,7 +153,7 @@ def test_table_prefers_engine_html_over_saved_copy(tmp_path):
 
 
 def test_table_flag_can_be_recovered_only_from_unique_matching_text(tmp_path, monkeypatch):
-    from app.services import ocr_service
+    from app.services.ocr import ocr_service
     content = '<table><tr><th>项目</th><th>结果</th><th>标记</th></tr><tr><td>胃泌素-17</td><td>16</td><td></td></tr></table>'
     monkeypatch.setattr(ocr_service, '_run_ppstructure', lambda image: {
         'raw': [{'table_res_list': [{'pred_html': content}], 'overall_ocr_res': {
@@ -261,7 +261,7 @@ def test_medicine_name_preserves_explicit_labels_and_chinese_forms():
 def test_medicine_confirmation_rejects_missing_name_instead_of_using_noise():
     import pytest
     from app.schemas.models import OcrConfirmRequest
-    from app.services.ocr_service import confirm_ocr_result
+    from app.services.ocr.ocr_service import confirm_ocr_result
 
     payload = OcrConfirmRequest(confirmed=True, sourceType='medicine',
                                 fields=[{'label': '识别文本', 'value': 'gsk 500mg'}],
@@ -289,8 +289,8 @@ def test_ocr_job_result_is_scoped_to_creating_user(monkeypatch, member_api_db):
     from app.schemas.models import UserProfile
     from app.db import session as db_session
     from app.db.models import OcrJobORM
-    from app.services import ocr_service
-    from app.services.auth_service import get_current_user
+    from app.services.ocr import ocr_service
+    from app.services.auth.auth_service import get_current_user
 
     app = FastAPI()
     app.include_router(ocr.router, prefix='/api')

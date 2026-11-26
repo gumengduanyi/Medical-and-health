@@ -3,8 +3,8 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 
 from app.schemas.models import ReportCreateRequest, ReportCreateResponse, ReportListItem, UserProfile
-from app.services.auth_service import get_current_user
-from app.services.report_service import create_report, delete_report, export_report, get_report, list_reports, update_report
+from app.services.auth.auth_service import get_current_user
+from app.services.reports.report_service import create_report, delete_report, export_report, get_report, list_reports, update_report
 
 from app.api.member_context import member_context
 router = APIRouter(prefix="/reports", tags=["reports"], dependencies=[Depends(member_context)])

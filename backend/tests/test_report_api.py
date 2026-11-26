@@ -12,9 +12,10 @@ from sqlalchemy.orm import sessionmaker
 from app.api import reports
 from app.db import session as db_session
 from app.db.models import UploadAssetORM
-from app.services import data_store, report_service
+from app.services.platform import data_store
+from app.services.reports import report_service
 from app.schemas.models import UserProfile
-from app.services.auth_service import get_current_user
+from app.services.auth.auth_service import get_current_user
 
 
 @pytest.fixture

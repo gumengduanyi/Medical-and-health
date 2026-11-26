@@ -16,14 +16,14 @@ groups:
         annotations:
           summary: More than five percent of API responses are server errors
       - alert: HealthOcrQueueWaiting
-        expr: health_ocr_jobs{job="health-api",status="queued"} > 0
-        for: 15m
+        expr: health_ocr_oldest_queued_seconds{job="health-api"} > 900
+        for: 1m
         labels:
           severity: warning
         annotations:
           summary: OCR jobs have remained queued for fifteen minutes
       - alert: HealthNotificationOutcomeUnknown
-        expr: health_notifications{job="health-api",status="unknown"} > 0
+        expr: health_notifications_recent_unknown{job="health-api"} > 0
         for: 5m
         labels:
           severity: warning

@@ -132,7 +132,7 @@ def migrate(source_engine: Engine, target_engine: Engine, owner_id: str, *, appl
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Preview or safely migrate SQLite medicines into Docker MySQL")
-    parser.add_argument("--source", default=str(Path(__file__).resolve().parents[2] / "health_assistant.db"), help="SQLite path or sqlite:// URL")
+    parser.add_argument("--source", required=True, help="SQLite path or sqlite:// URL; specify the archived source explicitly")
     parser.add_argument("--target-url", default=os.getenv("DATABASE_URL", ""), help="destination SQLAlchemy URL (defaults to DATABASE_URL)")
     parser.add_argument("--owner-id", required=True, help="destination account ID")
     parser.add_argument("--apply", action="store_true", help="perform inserts; without it the command is read-only")

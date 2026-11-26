@@ -5,8 +5,8 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from app.schemas.models import Medicine, MedicalRecord
-from app.services.auth_service import get_current_user
-from app.services.health_workflows import verify_fields, inspect_cabinet, analyze_trends
+from app.services.auth.auth_service import get_current_user
+from app.services.health.health_workflows import verify_fields, inspect_cabinet, analyze_trends
 
 router = APIRouter(prefix="/workflows", tags=["workflows"], dependencies=[Depends(get_current_user)])
 

@@ -7,9 +7,9 @@ from starlette.concurrency import run_in_threadpool
 from app.core.config import settings
 from app.core.observability import RequestTelemetry, configure_logging
 from app.api.router import api_router
-from app.services.leaflet_browser import _BAIKE_BROWSER
-from app.services.ocr_process import start_ocr_workers
-from app.services.ocr_service import shutdown_scan_job_worker, start_scan_job_worker
+from app.services.leaflets.leaflet_browser import _BAIKE_BROWSER
+from app.services.ocr.ocr_process import start_ocr_workers
+from app.services.ocr.ocr_service import shutdown_scan_job_worker, start_scan_job_worker
 
 
 @asynccontextmanager

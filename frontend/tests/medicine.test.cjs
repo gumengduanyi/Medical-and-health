@@ -12,8 +12,14 @@ function load(file, deps = {}) {
     discoverLeaflet: deps.discoverLeaflet || (async () => ({ source_links: [] })),
     previewLeafletSourceApi: deps.previewLeafletSourceApi || (async () => { throw new Error('No test source reader configured') }) }
   vm.runInNewContext(mixinSource, mixinContext)
+  const attachmentsSource = fs.readFileSync(path.join(__dirname, '../mixins/reportAttachments.js'), 'utf8')
+    .replace(/^import .*$/gm, '').replace('export default', 'module.exports =')
+  const attachmentsContext = { module: { exports: {} }, uni: deps.uni || {},
+    API_CONFIG: deps.API_CONFIG || { baseURL: 'http://localhost:8000/api' },
+    uploadPhoto: deps.uploadPhoto, uploadReportFile: deps.uploadReportFile }
+  vm.runInNewContext(attachmentsSource, attachmentsContext)
   const ctx = { module: { exports: {} }, uni: {}, FloatingAction: {}, OcrRegionCandidates: {}, LeafletUsageFallback: {},
-    leafletUsage: mixinContext.module.exports, setTimeout, ...deps }
+    leafletUsage: mixinContext.module.exports, reportAttachments: attachmentsContext.module.exports, setTimeout, ...deps }
   vm.runInNewContext(script, ctx)
   const def = ctx.module.exports
   const definitions = [...(def.mixins || []), def]
@@ -26,6 +32,36 @@ function load(file, deps = {}) {
 const cabinet = 'pages/medication/medication.vue'
 const form = 'pages-sub/ocr_scan/ocr_scan.vue'
 const detail = 'pages-sub/medicine_detail/medicine_detail.vue'
+test('all registered pages resolve to an existing source file', () => {
+  const config = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'pages.json'), 'utf8'))
+  const routes = [...config.pages.map(page => page.path),
+    ...(config.subPackages || []).flatMap(group => group.pages.map(page => `${group.root}/${page.path}`))]
+  for (const route of routes) assert.ok(fs.existsSync(path.join(__dirname, '..', route + '.vue')), route)
+})
+test('extracted attachment flow uploads and scans the selected report image', async () => {
+  const scans = []
+  const x = load(form, {
+    uploadPhoto: async () => ({ url: '/api/upload/assets/example.png' }),
+    uni: { showToast() {} }
+  })
+  x.runReportScan = file => scans.push(file)
+  await x.handlePickedImages(['local-report.png'])
+  assert.equal(x.images.length, 1)
+  assert.equal(x.images[0].url, 'http://localhost:8000/api/upload/assets/example.png')
+  assert.equal(x.images[0].uploading, false)
+  assert.deepEqual(scans, ['local-report.png'])
+})
+test('extracted attachment flow reports upload failure without starting OCR', async () => {
+  const messages = []
+  const x = load(form, {
+    uploadPhoto: async () => { throw new Error('upload unavailable') },
+    uni: { showToast: options => messages.push(options.title) }
+  })
+  x.runReportScan = () => assert.fail('failed attachment must not start OCR')
+  await x.addImage('local-report.png')
+  assert.equal(x.images.length, 0)
+  assert.deepEqual(messages, ['upload unavailable'])
+})
 test('empty cabinet, local filtering and quantity without percentage truncation', () => {
   const x = load(cabinet)
   assert.equal(x.medicines.length, 0)
@@ -467,18 +503,16 @@ test('tab bar icon assets exist in supported dimensions', () => {
   }
 })
 
-test('medicine save submits edited candidate leaflet as a pending-review draft', async () => {
+test('medicine save submits manually edited leaflet as a pending-review draft', async () => {
   let medicinePayload
   let leafletPayload
   const x = load(form, {
     createMedicine: async payload => { medicinePayload = payload; return { id: 'medicine-1' } },
-    importBaikeLeaflet: async payload => { leafletPayload = payload },
+    saveLeafletDraft: async payload => { leafletPayload = payload },
     setTimeout() {},
     uni: { showToast() {}, showLoading() {}, hideLoading() {} }
   })
   Object.assign(x.medicine, { name: '测试药', stock: '12', stock_unit: '片', manufacturer: '测试厂家', specification: '10mg' })
-  x.leafletCandidate = { status: 'candidate', candidate_id: 'candidate-1', content_hash: 'hash-1' }
-  x.leafletLookupIdentity = { generic_name: '测试药', manufacturer: '测试厂家', specification: '10mg', approval_number: '' }
   x.leafletSections['作用功效'] = '用户修改后的功效'
   x.leafletSections['禁忌'] = '用户补充禁忌'
 
@@ -486,33 +520,24 @@ test('medicine save submits edited candidate leaflet as a pending-review draft',
 
   assert.equal(medicinePayload.stock, 12)
   assert.equal(x.medicineId, 'medicine-1')
-  assert.equal(leafletPayload.confirmed, true)
   assert.equal(leafletPayload.sections['作用功效'], '用户修改后的功效')
   assert.equal(leafletPayload.sections['禁忌'], '用户补充禁忌')
-  assert.equal(leafletPayload.sections['用法用量'], '')
+  assert.equal(leafletPayload.sections['用法用量'], undefined)
   assert.equal(x.leafletDraftSaved, true)
 })
 
 
-test('leaflet search requires explicit candidate selection and clears previous sections', async () => {
+test('leaflet search exposes source links without importing old encyclopedia candidates', async () => {
   const x = load(form, {
     discoverLeaflet: async () => ({ candidates: [
       { status: 'candidate', title: '测试药', candidate_id: 'c1', content_hash: 'h1', sections: { 作用功效: '候选一', 禁忌: '禁忌一' }, source_url: 'https://baike.baidu.com/item/1' },
       { status: 'candidate', title: '测试药2', candidate_id: 'c2', content_hash: 'h2', sections: { 作用功效: '候选二' }, source_url: 'https://baike.baidu.com/item/2' }
-    ] })
+    ], source_links: [{ title: '测试药说明书', url: 'https://example.com/pil' }] })
   })
   x.medicine.name = '测试药'
   await x.findLeaflet()
-  assert.equal(x.leafletCandidates.length, 2)
-  assert.equal(x.leafletCandidate, null)
+  assert.equal(x.leafletSourceLinks.length, 1)
   assert.equal(x.leafletSections['作用功效'], '')
-  x.selectLeafletCandidate(0)
-  assert.equal(x.leafletSections['作用功效'], '候选一')
-  x.selectLeafletCandidate(1)
-  assert.equal(x.leafletSections['作用功效'], '候选二')
-  assert.equal(x.leafletSections['禁忌'], '')
-  x.selectLeafletCandidate(999)
-  assert.equal(x.leafletCandidateIndex, 1)
 })
 
 test('leaflet lookup exposes vetted source links without importing them', async () => {
@@ -523,9 +548,6 @@ test('leaflet lookup exposes vetted source links without importing them', async 
   x.medicine.name = 'Panadol'
   await x.findLeaflet()
   assert.equal(x.leafletSourceLinks.length, 1)
-  assert.equal(x.leafletCandidate, null)
-  assert.equal(x.leafletSections['作用功效'], '')
-  x.selectLeafletCandidate(0)
   assert.equal(x.leafletSections['作用功效'], '')
 })
 
@@ -594,8 +616,7 @@ test('leaflet lookup shows a failure modal instead of an empty-page candidate', 
   })
   x.medicine.name = 'Panadol'
   await x.findLeaflet()
-  assert.equal(x.leafletCandidates.length, 0)
-  assert.equal(x.leafletCandidate, null)
+  assert.equal(x.leafletSourceLinks.length, 0)
   assert.equal(modals.length, 1)
   assert.equal(modals[0].title, '查找失败')
   assert.doesNotMatch(modals[0].content, /empty_page/)
@@ -791,7 +812,7 @@ test('home dashboard loads only the signed-in account summary, metrics and real 
 
 test('health profile page loads and saves the authenticated profile', async () => {
   let submitted
-  const x = load('pages-sub/healthInfo/healthInfo.vue', {
+  const x = load('pages-sub/health_info/health_info.vue', {
     getHealthProfile: async () => ({ id: 'profile-test', name: '测试用户', sex: '女', age: 35, height: 170, weight: 68, allergy: '无', disease: '无', familyHistory: '无' }),
     saveHealthProfile: async payload => { submitted = payload; return { id: 'profile-test', ...payload } },
     uni: { showToast() {} }

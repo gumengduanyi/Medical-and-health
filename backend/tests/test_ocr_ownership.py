@@ -8,7 +8,7 @@ from sqlalchemy import text
 
 from app.db import session as db_session
 from app.db.models import UploadAssetORM
-from app.services import ocr_service
+from app.services.ocr import ocr_service
 
 
 def test_ocr_submission_stores_owner_and_hides_private_job_fields(monkeypatch, tmp_path):
@@ -51,7 +51,7 @@ def test_ocr_claim_uses_database_lease_and_fences_old_worker(member_api_db, monk
     from datetime import timedelta
     from app.db.models import FamilyMemberORM, OcrJobORM
     from app.db.member_scope import self_member_id
-    from app.services import ocr_service
+    from app.services.ocr import ocr_service
     from sqlalchemy import text
 
     with db_session.SessionLocal.begin() as session:

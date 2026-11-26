@@ -15,10 +15,13 @@ from app.db import session as db_session
 from app.db.models import DrugLeafletORM, DrugLeafletSectionORM
 from app.repositories.health_repository import HealthRepository, seed_defaults
 from app.schemas.models import LeafletDraftRequest, LeafletImportRequest, Medicine, MedicineWrite
-from app.services import data_store, leaflet_service, rag_service, medicine_management
-from app.services.auth_service import get_current_user
+from app.services.platform import data_store
+from app.services.leaflets import leaflet_service
+from app.services.ai import rag_service
+from app.services.medicines import medicine_management
+from app.services.auth.auth_service import get_current_user
 from app.schemas.models import UserProfile
-from app.services.health_workflows import inspect_cabinet
+from app.services.health.health_workflows import inspect_cabinet
 
 
 @pytest.fixture

@@ -8,8 +8,9 @@ from app.db.models import MedicineORM
 from app.db.session import SessionLocal
 from app.schemas.models import (Medicine, MedicineWrite, MedicineRestockRequest, MedicineSearchResponse,
     MedicineMovementRequest, MedicineUndoRequest, MedicinePlanWrite, MedicineCheckinRequest, UserProfile)
-from app.services import rag_service, medicine_management as management
-from app.services.auth_service import get_current_user
+from app.services.ai import rag_service
+from app.services.medicines import medicine_management as management
+from app.services.auth.auth_service import get_current_user
 
 from app.api.member_context import member_context
 router = APIRouter(prefix="/medicines", tags=["medicines"], dependencies=[Depends(member_context)])

@@ -4,7 +4,8 @@ import pytest
 from sqlalchemy.exc import OperationalError
 
 from app.schemas.models import RagSource
-from app.services import rag_service, vector_service
+from app.services.ai import rag_service
+from app.services.ai import vector_service
 
 
 def forbidden(*args, **kwargs):
@@ -29,7 +30,7 @@ def chat(monkeypatch):
     def generate(message, profile, evidence, history, context=None):
         captured.update(message=message, profile=profile, evidence=evidence, history=history, context=context)
         return 'Fixture database fact [E1]' if evidence else 'Fixture response'
-    monkeypatch.setattr(rag_service, '_call_ollama_chat', generate)
+    monkeypatch.setattr(rag_service, '_call_local_chat', generate)
     return captured
 
 
@@ -93,7 +94,7 @@ def test_rag_quality_log_uses_query_fingerprint_not_plaintext(chat, monkeypatch,
     monkeypatch.setattr(rag_service.vector_service, 'search', lambda *_args, **_kwargs: [])
     monkeypatch.setattr(rag_service.reranker_service, 'rerank', lambda _query, candidates, limit: candidates[:limit])
     query = '高血压管理是什么 test-user-private-text'
-    with caplog.at_level(logging.INFO, logger='app.services.rag_service'):
+    with caplog.at_level(logging.INFO, logger='app.services.ai.rag_service'):
         rag_service.generate_health_reply(query, owner_id='owner')
     assert 'RAG retrieval query=' in caplog.text
     assert 'test-user-private-text' not in caplog.text

@@ -9,7 +9,7 @@ from sqlalchemy.orm import sessionmaker
 from app.api import upload
 from app.db import session as db_session
 from app.schemas.models import UserProfile
-from app.services.auth_service import get_current_user
+from app.services.auth.auth_service import get_current_user
 
 
 def test_upload_assets_require_owner_and_cannot_cross_accounts(monkeypatch, tmp_path):
@@ -17,6 +17,7 @@ def test_upload_assets_require_owner_and_cannot_cross_accounts(monkeypatch, tmp_
     engine = create_engine(f"sqlite:///{database}")
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     monkeypatch.setattr(db_session, "engine", engine)
+    monkeypatch.setattr(db_session, "SessionLocal", factory)
     monkeypatch.setattr(upload, "SessionLocal", factory)
     monkeypatch.setattr(upload.settings, "upload_dir", str(tmp_path / "files"))
     db_session.init_db()

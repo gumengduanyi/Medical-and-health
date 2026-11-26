@@ -16,8 +16,12 @@ from app.db.models import (FamilyMemberORM, HealthProfileORM, MedicalRecordItemO
                            MedicalRecordORM, MedicineORM, MedicinePlanORM, UserORM)
 from app.db.value_types import date_projection, metric_projection
 from app.schemas.models import UserProfile
-from app.services import ai_data_tools, data_store, medicine_management, report_service, visit_service
-from app.services.auth_service import get_current_user
+from app.services.ai import ai_data_tools
+from app.services.platform import data_store
+from app.services.medicines import medicine_management
+from app.services.reports import report_service
+from app.services.health import visit_service
+from app.services.auth.auth_service import get_current_user
 
 
 @pytest.fixture

@@ -4,11 +4,11 @@ import threading
 import pytest
 
 from app.schemas.models import Medicine, MedicalRecord, MedicalRecordItem, LeafletImportRequest, LeafletDiscoverRequest
-from app.services.health_workflows import verify_fields, inspect_cabinet, analyze_trends
-from app.services.leaflet_browser import BaikeBrowser, BaikeReadResult
-from app.services.leaflet_candidates import CandidateStore
-from app.services.leaflet_identity import compare_identity
-from app.services import leaflet_service
+from app.services.health.health_workflows import verify_fields, inspect_cabinet, analyze_trends
+from app.services.leaflets.leaflet_browser import BaikeBrowser, BaikeReadResult
+from app.services.leaflets.leaflet_candidates import CandidateStore
+from app.services.leaflets.leaflet_identity import compare_identity
+from app.services.leaflets import leaflet_service
 
 
 def test_verify_missing_duplicate_and_date():

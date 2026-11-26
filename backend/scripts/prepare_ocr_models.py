@@ -16,7 +16,7 @@ MODELS = (
     "PP-DocBlockLayout", "PP-OCRv5_server_det", "PP-OCRv5_server_rec",
     "PP-LCNet_x1_0_textline_ori", "PP-LCNet_x1_0_table_cls",
     "SLANeXt_wired", "SLANet_plus", "RT-DETR-L_wired_table_cell_det",
-    "RT-DETR-L_wireless_table_cell_det", "PP-FormulaNet_plus-L",
+    "RT-DETR-L_wireless_table_cell_det",
 )
 MAX_ARCHIVE_BYTES = 1024 * 1024 * 1024
 

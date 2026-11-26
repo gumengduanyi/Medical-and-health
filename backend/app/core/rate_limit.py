@@ -5,7 +5,7 @@ import logging
 import math
 from datetime import timedelta, timezone
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 from sqlalchemy import func, select
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.exc import SQLAlchemyError
@@ -13,7 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.core.config import settings
 from app.db.models import RateLimitBucketORM
 from app.schemas.models import UserProfile
-from app.services.auth_service import get_current_user
+from app.services.auth.auth_service import get_current_user
 
 logger = logging.getLogger(__name__)
 
@@ -56,3 +56,18 @@ def consume(key: str, limit: int, window: int) -> None:
 
 def limit_ai(user: UserProfile = Depends(get_current_user)) -> None:
     consume("ai:" + user.id, settings.ai_rate_limit_requests, settings.ai_rate_limit_window_seconds)
+
+
+def limit_login(request: Request) -> None:
+    # Only the ASGI peer is trusted; arbitrary forwarded headers grant no new quota.
+    peer = request.client.host if request.client else "unknown"
+    consume("login:" + peer, settings.login_rate_limit_requests, settings.entry_rate_limit_window_seconds)
+
+
+def limit_upload(user: UserProfile = Depends(get_current_user)) -> None:
+    consume("upload:" + user.id, settings.upload_rate_limit_requests, settings.entry_rate_limit_window_seconds)
+
+
+def limit_refresh(request: Request) -> None:
+    peer = request.client.host if request.client else "unknown"
+    consume("refresh-source:" + peer, settings.refresh_rate_limit_requests, settings.entry_rate_limit_window_seconds)

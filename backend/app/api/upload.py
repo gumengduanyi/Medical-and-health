@@ -6,11 +6,12 @@ from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
+from app.core.rate_limit import limit_upload
 from app.db.models import UploadAssetORM
 from app.db.session import SessionLocal
 from app.schemas.models import UserProfile
-from app.services.auth_service import get_current_user
-from app.services.upload_service import save_document, save_image
+from app.services.auth.auth_service import get_current_user
+from app.services.platform.upload_service import save_document, save_image
 
 from app.api.member_context import member_context
 router = APIRouter(prefix="/upload", tags=["upload"], dependencies=[Depends(member_context)])
@@ -36,7 +37,7 @@ def download_asset(filename: str, user: UserProfile = Depends(get_current_user))
                         filename=asset.filename, content_disposition_type="inline" if inline else "attachment")
 
 
-@router.post("/photo")
+@router.post("/photo", dependencies=[Depends(limit_upload)])
 async def upload_photo(file: UploadFile = File(...), user: UserProfile = Depends(get_current_user)):
     info = await save_image(file)
     await run_in_threadpool(_register_asset, info, user.id)
@@ -58,7 +59,7 @@ def _register_asset(info: dict, owner_id: str) -> None:
         session.commit()
 
 
-@router.post("/file")
+@router.post("/file", dependencies=[Depends(limit_upload)])
 async def upload_report_file(file: UploadFile = File(...), user: UserProfile = Depends(get_current_user)):
     info = await save_document(file)
     await run_in_threadpool(_register_asset, info, user.id)

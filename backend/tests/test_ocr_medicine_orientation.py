@@ -1,6 +1,6 @@
 import pytest
 
-from app.services import ocr_service
+from app.services.ocr import ocr_service
 
 
 @pytest.mark.parametrize('enabled', [False, True])

@@ -5,7 +5,7 @@ import pytest
 from qdrant_client import QdrantClient
 from qdrant_client.http.models import PointStruct
 
-from app.services import vector_service
+from app.services.ai import vector_service
 
 
 def document(cid='kb-1', content='Fixture public knowledge', kind='knowledge', **metadata):
@@ -87,7 +87,7 @@ def test_search_excludes_legacy_personal_and_pending_points(vectors):
 
 
 def test_reranker_promotes_highest_scoring_candidate(monkeypatch):
-    from app.services import reranker_service
+    from app.services.ai import reranker_service
     first, second = SimpleNamespace(content='first'), SimpleNamespace(content='second')
     class Model:
         def predict(self, pairs, show_progress_bar=False):
@@ -114,7 +114,7 @@ def test_public_search_cache_reuses_embedding_and_invalidates_after_upsert(vecto
 
 
 def test_shared_cache_survives_worker_memory_reset_and_follows_current_corpus_revision(vectors, monkeypatch):
-    from app.services import shared_cache
+    from app.services.ai import shared_cache
     client, _ = vectors
     stored = {}
 
@@ -142,7 +142,7 @@ def test_shared_cache_survives_worker_memory_reset_and_follows_current_corpus_re
 
 
 def test_unavailable_or_malformed_shared_cache_queries_the_public_source(vectors, monkeypatch, caplog):
-    from app.services import shared_cache
+    from app.services.ai import shared_cache
     from redis.exceptions import ConnectionError
     client, _ = vectors
     vector_service.upsert_documents([document()])

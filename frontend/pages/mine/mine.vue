@@ -80,7 +80,7 @@ export default {
       riskCount: 0,
       menus: [
         { title: '家庭档案', desc: '管理本人、孩子和其他家庭成员；切换后分别查看资料', icon: '/static/icons/profile.png', theme: 'green', route: '/pages-sub/family_members/family_members' },
-        { title: '个人健康信息', desc: '身高体重、病史、过敏史与 AI 个性化依据', icon: '/static/icons/profile.png', theme: 'green', route: '/pages-sub/healthInfo/healthInfo' },
+        { title: '个人健康信息', desc: '身高体重、病史、过敏史与 AI 个性化依据', icon: '/static/icons/profile.png', theme: 'green', route: '/pages-sub/health_info/health_info' },
         { title: '档案智能识别', desc: '识别体检报告、诊断证明和化验单', icon: '/static/icons/report.png', theme: 'blue', route: '/pages-sub/ocr_scan/ocr_scan' },
         { title: '药品录入管理', desc: '拍照识别并维护药箱库存', icon: '/static/icons/pill.png', theme: 'green', route: '/pages-sub/ocr_scan/ocr_scan?mode=medicine' },
         { title: 'AI 健康问答', desc: '询问报告指标、用药注意和复诊建议', icon: '/static/icons/sparkle.png', theme: 'purple', route: '/pages-sub/ai_chat/ai_chat' },
@@ -156,7 +156,7 @@ export default {
         uni.showToast({ title: error.message || '退出失败', icon: 'none' })
       }
     },
-    goHealthInfo() { smoothNavigateTo('/pages-sub/healthInfo/healthInfo') },
+    goHealthInfo() { smoothNavigateTo('/pages-sub/health_info/health_info') },
     goOcrScan() { smoothNavigateTo('/pages-sub/ocr_scan/ocr_scan') },
     goMedicineForm() { smoothNavigateTo('/pages-sub/ocr_scan/ocr_scan?mode=medicine') },
     goAiChat() { smoothNavigateTo('/pages-sub/ai_chat/ai_chat') },

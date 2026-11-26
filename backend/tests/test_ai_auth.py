@@ -3,7 +3,7 @@ from fastapi.testclient import TestClient
 
 from app.api import ai
 from app.schemas.models import ChatResponse, UserProfile
-from app.services.auth_service import get_current_user
+from app.services.auth.auth_service import get_current_user
 
 
 def test_ai_chat_requires_authentication():
@@ -34,7 +34,7 @@ def test_ai_chat_uses_authenticated_owner_not_client_profile(monkeypatch, member
 
 
 def test_ai_service_forwards_conversation_history(monkeypatch):
-    from app.services import ai_service
+    from app.services.ai import ai_service
 
     seen = {}
     response = ChatResponse(content="对话回复")
@@ -53,7 +53,7 @@ def test_ai_service_forwards_conversation_history(monkeypatch):
 
 
 def test_public_rag_corpus_never_reads_any_users_private_health_data(monkeypatch):
-    from app.services import rag_service
+    from app.services.ai import rag_service
 
     def forbidden(*_args, **_kwargs):
         raise AssertionError("private health data was queried without an authenticated owner")

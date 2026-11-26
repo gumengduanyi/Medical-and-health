@@ -1,6 +1,6 @@
 # 健康助手
 
-uni-app / Vue 3 前端与 FastAPI 后端，提供账号隔离的健康档案、药箱、报告和诊疗记录，支持 OCR 核对归档、说明书来源核验及受控 AI 问答。
+uni-app / Vue 3 前端与 FastAPI 后端，提供账号隔离的健康档案、药箱、报告和诊疗记录，支持 OCR 核对归档、说明书来源核验及受控 AI 问答。后端服务按 `ai`、`auth`、`health`、`leaflets`、`medicines`、`notifications`、`ocr`、`platform`、`reports` 领域拆分，公共入口仍在 `app/api`。
 
 ## 当前状态
 
@@ -33,7 +33,8 @@ uni-app / Vue 3 前端与 FastAPI 后端，提供账号隔离的健康档案、�
 从仓库根目录执行。先通过根目录本地 `.env` 或部署环境配置凭证，勿提交密钥、令牌或数据库转储；完整配置见 [后端说明](backend/README.md#启动与配置)。
 
 ```bash
-docker compose up -d --build mysql qdrant searxng ocr-worker backend
+docker compose build backend ocr-worker notification-worker
+docker compose up -d mysql qdrant searxng ocr-worker backend
 docker compose ps
 curl --fail http://127.0.0.1:8000/api/ping
 ```
@@ -67,7 +68,10 @@ docker compose --profile test ps --all
 在仓库根目录执行；单元测试不替代编译、临床审核或真机验收：
 
 ```bash
+(cd backend && .venv/bin/pip install -r requirements.txt -r requirements-migrations.txt -r requirements-leaflet-pdf.txt -r requirements-dev.txt)
 (cd backend && .venv/bin/python -m pytest -q tests)
 node --test frontend/tests/*.test.cjs
 git diff --check
 ```
+
+API 镜像只安装核心、向量检索和说明书浏览依赖；OCR worker 单独使用 `requirements-ocr.txt`，可选 reranker 使用 `requirements-reranker.txt`。本地运行 OCR 前需使用对应 worker 依赖环境，不要把 OCR 模型包安装进轻量 API 环境。

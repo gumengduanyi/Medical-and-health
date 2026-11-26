@@ -4,8 +4,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services.medicine_ocr_regions import associated_strength, entries, plan_regions, recognise_regions
-from app.services.ocr_service import _extract_medicine_fields, _medicine_strength_value
+from app.services.medicines.medicine_ocr_regions import associated_strength, entries, plan_regions, recognise_regions
+from app.services.ocr.ocr_service import _extract_medicine_fields, _medicine_strength_value
 
 
 def page(rows):

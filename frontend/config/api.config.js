@@ -67,7 +67,6 @@ export const API_ENDPOINTS = {
   leaflet: {
     discover: '/leaflets/auto-discover',
     drafts: '/leaflets/drafts',
-    importBaike: '/leaflets/import-baike',
     list: '/leaflets',
     approve: '/leaflets/:id/approve'
   },

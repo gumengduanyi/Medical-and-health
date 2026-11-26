@@ -5,8 +5,8 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.schemas.models import UserProfile
-from app.services.auth_service import get_current_user
-from app.services import family_service
+from app.services.auth.auth_service import get_current_user
+from app.services.health import family_service
 
 router = APIRouter(prefix='/members', tags=['members'])
 

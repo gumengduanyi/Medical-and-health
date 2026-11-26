@@ -1,7 +1,8 @@
 import pytest
 
 from scripts import sync_ai_documents
-from app.services import rag_service, vector_service
+from app.services.ai import rag_service
+from app.services.ai import vector_service
 
 
 def test_index_maintenance_defaults_to_audit(monkeypatch, capsys):

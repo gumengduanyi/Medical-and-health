@@ -10,7 +10,7 @@ services:
       MYSQL_USER: ${MYSQL_USER:-health_user}
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in the root .env}
     ports:
-      - "127.0.0.1:3306:3306"
+      - "127.0.0.1:${MYSQL_HOST_PORT:-3307}:3306"
     cpus: ${MYSQL_CPUS:-2.0}
     mem_limit: ${MYSQL_MEMORY:-2g}
     volumes:
@@ -45,7 +45,7 @@ services:
     cpus: ${SEARXNG_CPUS:-1.0}
     mem_limit: ${SEARXNG_MEMORY:-512m}
     volumes:
-      - ./runtime/searxng:/etc/searxng
+      - ./config/searxng:/etc/searxng
     environment:
       SEARXNG_BASE_URL: http://localhost:8080/
     healthcheck:
@@ -72,9 +72,10 @@ services:
   backend:
     platform: linux/amd64
     image: ${BACKEND_IMAGE:-health-assistant-backend:latest}
-    build: &backend_build
+    build:
       context: ./backend
       dockerfile: Dockerfile
+      target: ${BACKEND_BUILD_TARGET:-api}
     container_name: health-assistant-backend
     restart: unless-stopped
     cpus: ${BACKEND_CPUS:-2.0}
@@ -113,14 +114,17 @@ services:
       VECTOR_COLLECTION: health_documents_bge_m3
       LOCAL_LLM_ENABLED: "true"
       LOCAL_LLM_BASE_URL: http://host.docker.internal:11434
-      LOCAL_LLM_MODEL: qwen2.5:7b
-      FAST_LLM_MODEL: qwen2.5:7b
+      LOCAL_LLM_PROVIDER: ${LOCAL_LLM_PROVIDER:-ollama}
+      LOCAL_LLM_CHAT_BASE_URL: ${LOCAL_LLM_CHAT_BASE_URL:-}
+      LOCAL_LLM_API_KEY: ${LOCAL_LLM_API_KEY:-}
+      LOCAL_LLM_MODEL: ${LOCAL_LLM_MODEL:-qwen2.5:7b}
+      FAST_LLM_MODEL: ${FAST_LLM_MODEL:-qwen2.5:7b}
       RERANKER_ENABLED: ${RERANKER_ENABLED:-false}
       RERANKER_CACHE_DIR: ${RERANKER_CACHE_DIR:-/app/runtime/reranker-models}
       WEB_SEARCH_ENABLED: "true"
       WEB_SEARCH_URL: http://searxng:8080/search
       UPLOAD_DIR: /app/uploads
-      OCR_PYTHON: /usr/bin/python
+      OCR_PYTHON: python
       OCR_OUTPUT_DIR: /app/uploads/ocr
       OCR_TIMEOUT_SECONDS: ${OCR_TIMEOUT_SECONDS:-600}
       OCR_MEDICINE_TIMEOUT_SECONDS: ${OCR_MEDICINE_TIMEOUT_SECONDS:-300}
@@ -130,10 +134,11 @@ services:
       OCR_MAX_IMAGE_PIXELS: ${OCR_MAX_IMAGE_PIXELS:-40000000}
       OCR_MAX_PENDING_JOBS: ${OCR_MAX_PENDING_JOBS:-2}
       OCR_WORKER_ENABLED: "false"
-      OMP_NUM_THREADS: "1"
-      OPENBLAS_NUM_THREADS: "1"
-      MKL_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "${OCR_CPU_THREADS:-4}"
+      OPENBLAS_NUM_THREADS: "${OCR_CPU_THREADS:-4}"
+      MKL_NUM_THREADS: "${OCR_CPU_THREADS:-4}"
       FLAGS_use_mkldnn: "0"
+      OCR_CPU_THREADS: "${OCR_CPU_THREADS:-4}"
       FLAGS_allocator_strategy: auto_growth
       LEAFLET_OUTPUT_DIR: /app/uploads/leaflets
       LEAFLET_BROWSER_USER_DATA_DIR: /app/runtime/leaflet-browser
@@ -152,7 +157,7 @@ services:
         condition: service_healthy
       ocr-worker:
         condition: service_healthy
-    healthcheck: &backend_healthcheck
+    healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/ping', timeout=3)"]
       interval: 15s
       timeout: 5s
@@ -183,8 +188,11 @@ services:
 
   ocr-worker:
     platform: linux/amd64
-    image: ${BACKEND_IMAGE:-health-assistant-backend:latest}
-    build: *backend_build
+    image: ${OCR_IMAGE:-health-assistant-ocr:latest}
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: ocr-worker
     command: ["python", "-m", "app.ocr_queue_worker"]
     restart: unless-stopped
     stop_grace_period: 30s
@@ -205,63 +213,13 @@ services:
       start_period: 30s
       retries: 3
 
-  test-mysql:
-    profiles: ["test"]
-    image: mysql:8.4
-    environment:
-      MYSQL_ROOT_PASSWORD: test_root_password
-      MYSQL_DATABASE: health_assistant_test
-      MYSQL_USER: health_test
-      MYSQL_PASSWORD: test_health_password
-    volumes:
-      - test_mysql_data:/var/lib/mysql
-    networks:
-      - test
-    healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uhealth_test", "-ptest_health_password"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-
-  test-backend:
-    profiles: ["test"]
-    platform: linux/amd64
-    image: ${TEST_BACKEND_IMAGE:-health-assistant-backend:test-local}
-    build: *backend_build
-    container_name: health-assistant-test-backend
-    restart: "no"
-    environment:
-      <<: *backend_environment
-      APP_ENV: development
-      AUTH_TOKEN_SECRET: test-health-assistant-isolated-secret
-      DATABASE_URL: mysql+pymysql://health_test:test_health_password@test-mysql:3306/health_assistant_test
-      WECHAT_APP_ID: ""
-      WECHAT_APP_SECRET: ""
-      NOTIFICATIONS_ENABLED: "false"
-      VECTOR_DB_URL: ""
-      WEB_SEARCH_ENABLED: "false"
-      OCR_WORKER_ENABLED: "true"
-      METRICS_TOKEN: ""
-      REDIS_URL: ""
-      CORS_ORIGINS: ""
-    ports:
-      - "127.0.0.1:18000:8000"
-    volumes:
-      - test_uploads:/app/uploads
-      - test_runtime:/app/runtime
-      - test_paddlex_data:/root/.paddlex
-    networks:
-      - test
-    depends_on:
-      test-mysql:
-        condition: service_healthy
-    healthcheck: *backend_healthcheck
-
   notification-worker:
     platform: linux/amd64
+    image: ${NOTIFICATION_IMAGE:-health-assistant-notifications:latest}
     build:
       context: ./backend
       dockerfile: Dockerfile
+      target: notification-worker
     container_name: health-assistant-notification-worker
     command: ["python", "-m", "app.notification_worker"]
     restart: unless-stopped
@@ -298,16 +256,9 @@ volumes:
   qdrant_data:
   paddlex_data:
     name: health-assistant_paddlex_data
-  test_mysql_data:
-  test_uploads:
-  test_runtime:
-  test_paddlex_data:
   redis_data:
   prometheus_data:
 
 secrets:
   health_metrics_token:
     file: ./backend/runtime/monitoring/metrics-token
-
-networks:
-  test:

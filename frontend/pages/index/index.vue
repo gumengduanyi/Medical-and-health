@@ -193,7 +193,7 @@ export default {
         const reminders = []
         if (this.profileCompletion < 100) reminders.push({
           id: 'profile-incomplete', title: '健康档案待完善', desc: '补全健康信息，让个人资料更完整。',
-          route: '/pages-sub/healthInfo/healthInfo', theme: 'amber', kind: 'todo'
+          route: '/pages-sub/health_info/health_info', theme: 'amber', kind: 'todo'
         })
         for (const reminder of (cabinetResult.status === 'fulfilled' ? cabinetResult.value?.reminders || [] : [])) reminders.push({
           id: `medicine-${reminder.medicine_id}-${reminder.kind}`, title: reminder.name,
@@ -244,7 +244,7 @@ export default {
       smoothNavigateTo('/pages-sub/ai_chat/ai_chat')
     },
     goHealthInfo() {
-      smoothNavigateTo('/pages-sub/healthInfo/healthInfo')
+      smoothNavigateTo('/pages-sub/health_info/health_info')
     },
     handleQuickAction(action) {
       const handlers = {

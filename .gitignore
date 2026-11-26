@@ -15,7 +15,16 @@ backend/health_assistant.db
 /health_assistant.db-*
 /uploads/
 /runtime/
+/config/searxng/settings.yml
 backend/uploads/*
 backend/runtime/*
 !backend/uploads/.gitkeep
 frontend/unpackage/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage*
+htmlcov/
+frontend/project.private.config.json

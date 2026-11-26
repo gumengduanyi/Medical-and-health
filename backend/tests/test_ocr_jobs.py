@@ -17,7 +17,7 @@ from sqlalchemy.orm import sessionmaker
 from app.db import session as database
 from app.db.member_scope import CURRENT_MEMBER, MemberScope, self_member_id
 from app.db.models import FamilyMemberORM, OcrJobORM, UploadAssetORM, UserORM
-from app.services import ocr_service as ocr
+from app.services.ocr import ocr_service as ocr
 
 
 @pytest.fixture
@@ -77,7 +77,7 @@ def read_child(process):
 def test_independent_processes_claim_distinct_jobs_and_share_results(queue_db):
     submitted_jobs = [submit()["jobId"], submit()["jobId"]]
     submitted = set(submitted_jobs)
-    code = "import json; from app.services.ocr_service import _claim_next_job; print(json.dumps(_claim_next_job()))"
+    code = "import json; from app.services.ocr.ocr_service import _claim_next_job; print(json.dumps(_claim_next_job()))"
     processes = [child_process(queue_db, code) for _ in range(2)]
     try:
         claims = [read_child(process) for process in processes]
@@ -92,7 +92,7 @@ def test_independent_processes_claim_distinct_jobs_and_share_results(queue_db):
     for claim in claimed:
         assert ocr._finish_claimed_job(claim, json.dumps({"texts": ["persisted"]}))
     claim = claimed[0]
-    code = ("import json,sys; from app.services.ocr_service import get_scan_job; "
+    code = ("import json,sys; from app.services.ocr.ocr_service import get_scan_job; "
             "print(json.dumps(get_scan_job(sys.argv[1], 'owner-a')))")
     result = read_child(child_process(queue_db, code, claim["id"]))
     assert result["status"] == "succeeded"
@@ -103,7 +103,7 @@ def test_independent_processes_claim_distinct_jobs_and_share_results(queue_db):
 
 def test_independent_processes_cannot_claim_same_job(queue_db):
     job_id = submit()["jobId"]
-    code = "import json; from app.services.ocr_service import _claim_next_job; print(json.dumps(_claim_next_job()))"
+    code = "import json; from app.services.ocr.ocr_service import _claim_next_job; print(json.dumps(_claim_next_job()))"
     processes = [child_process(queue_db, code) for _ in range(2)]
     try:
         claims = [read_child(process) for process in processes]
@@ -213,7 +213,7 @@ def test_retention_keeps_newest_results_and_preserves_active_jobs_and_uploads(qu
 
 
 def test_shutdown_requeues_inflight_job_and_restart_completes_it(queue_db, monkeypatch):
-    from app.services import ocr_process
+    from app.services.ocr import ocr_process
 
     job_id = submit()["jobId"]
     entered, release, completed = Event(), Event(), Event()

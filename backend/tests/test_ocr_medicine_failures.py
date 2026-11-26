@@ -3,7 +3,7 @@ from copy import deepcopy
 import pytest
 
 from app.schemas.models import OcrConfirmRequest
-from app.services import ocr_service
+from app.services.ocr import ocr_service
 
 
 def values(texts, page=None):

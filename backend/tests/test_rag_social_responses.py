@@ -1,4 +1,4 @@
-from app.services import rag_service
+from app.services.ai import rag_service
 
 
 def test_greeting_is_generated_by_llm_without_personal_health_context(monkeypatch):
@@ -12,7 +12,7 @@ def test_greeting_is_generated_by_llm_without_personal_health_context(monkeypatc
         return "你好！你想从哪件事聊起？"
 
     monkeypatch.setattr(rag_service, "build_corpus", fail_if_called)
-    monkeypatch.setattr(rag_service, "_call_ollama_chat", generate)
+    monkeypatch.setattr(rag_service, "_call_local_chat", generate)
     monkeypatch.setattr(rag_service.settings, "local_llm_enabled", True)
 
     response = rag_service.generate_health_reply("你好", owner_id="test-user")
@@ -51,7 +51,7 @@ def test_follow_up_history_is_sent_to_llm_without_reusing_old_citations(monkeypa
     monkeypatch.setattr(rag_service.vector_service, "search", lambda *args, **kwargs: [])
     monkeypatch.setattr(rag_service.reranker_service, "rerank", lambda _message, items, limit: items[:limit])
     monkeypatch.setattr(rag_service.web_search_service, "search", lambda _message: [])
-    monkeypatch.setattr(rag_service, "_call_ollama_chat", generate)
+    monkeypatch.setattr(rag_service, "_call_local_chat", generate)
     monkeypatch.setattr(rag_service.settings, "local_llm_enabled", True)
 
     response = rag_service.generate_health_reply("接下来呢？", history=[

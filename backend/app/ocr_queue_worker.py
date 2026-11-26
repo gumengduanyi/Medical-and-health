@@ -24,8 +24,8 @@ def main() -> None:
 
     from app.core.observability import configure_logging
     from app.db.session import init_db
-    from app.services import ocr_service
-    from app.services.ocr_process import start_ocr_workers
+    from app.services.ocr import ocr_service
+    from app.services.ocr.ocr_process import start_ocr_workers
 
     settings.validate_runtime()
     configure_logging()

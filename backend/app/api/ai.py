@@ -2,9 +2,9 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from app.core.rate_limit import limit_ai
 
 from app.schemas.models import ChatRequest, ChatResponse, UserProfile
-from app.services.ai_service import generate_health_reply, get_daily_advice
-from app.services.auth_service import get_current_user
-from app.services import ai_sessions
+from app.services.ai.ai_service import generate_health_reply, get_daily_advice
+from app.services.auth.auth_service import get_current_user
+from app.services.ai import ai_sessions
 
 from app.api.member_context import member_context
 from app.db.member_scope import session_scope_key

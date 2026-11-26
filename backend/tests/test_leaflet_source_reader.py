@@ -12,7 +12,8 @@ from sqlalchemy.orm import sessionmaker
 from app.db import session as db_session
 from app.db.models import DrugLeafletORM, DrugLeafletSectionORM
 from app.schemas.models import LeafletSourceConfirmRequest, LeafletSourcePreviewRequest
-from app.services import leaflet_service, leaflet_source_reader
+from app.services.leaflets import leaflet_service
+from app.services.leaflets import leaflet_source_reader
 
 
 def test_source_preview_request_accepts_frontend_camel_case_fields():
@@ -112,7 +113,7 @@ def test_source_fetch_enforces_allowlisted_https_and_extracts_visible_sections(m
 
 
 def test_html_heading_tags_disambiguate_english_dosage_and_contraindication_sections():
-    from app.services.leaflet_source_reader import _extract_html
+    from app.services.leaflets.leaflet_source_reader import _extract_html
 
     html = b"""<h2>3. How to take Panadol 500mg</h2><p>Follow the package directions.</p>
     <p>Do not take more frequently than every four hours.</p>
@@ -223,7 +224,7 @@ def test_source_preview_is_owner_bound_and_rejects_identity_conflicts(monkeypatc
     ["110mg", "0.10mg", "10mg/ml", "10 mg / ml", "10mg2", "10\nmg"],
 )
 def test_source_strength_requires_complete_same_line_match(source_strength):
-    from app.services.leaflet_identity import compare_identity
+    from app.services.leaflets.leaflet_identity import compare_identity
 
     comparison = compare_identity({"规格": "10mg"}, source_strength)
     assert comparison == {"matched": [], "missing": ["规格"], "conflicting": []}
@@ -233,7 +234,7 @@ def test_source_strength_requires_complete_same_line_match(source_strength):
     "source_strength", ["10mg", "10 mg", "10MG", "规格10mg", "Fixture 10 mg film-coated tablets"],
 )
 def test_source_strength_preserves_supported_exact_matches(source_strength):
-    from app.services.leaflet_identity import compare_identity
+    from app.services.leaflets.leaflet_identity import compare_identity
 
     comparison = compare_identity({"规格": "10mg"}, source_strength)
     assert comparison == {"matched": ["规格"], "missing": [], "conflicting": []}
@@ -254,7 +255,7 @@ def test_source_strength_preserves_supported_exact_matches(source_strength):
     ],
 )
 def test_source_manufacturer_requires_explicit_manufacturing_evidence(source_text, matched):
-    from app.services.leaflet_identity import compare_identity
+    from app.services.leaflets.leaflet_identity import compare_identity
 
     comparison = compare_identity({"厂家": "Fixture Pharma"}, source_text)
     assert comparison["matched"] == (["厂家"] if matched else [])
@@ -277,7 +278,7 @@ def test_source_manufacturer_requires_explicit_manufacturing_evidence(source_tex
     ],
 )
 def test_source_identity_handles_realistic_names_and_manufacturer_sentences(text, expected, state):
-    from app.services.leaflet_identity import compare_identity
+    from app.services.leaflets.leaflet_identity import compare_identity
 
     result = compare_identity(expected, text)
     assert result[state] == list(expected)
@@ -312,7 +313,7 @@ def test_official_linked_pdf_follows_one_explicit_same_host_leaflet(monkeypatch)
 
 
 def test_official_linked_pdf_title_alias_requires_explicit_former_name():
-    from app.services.leaflet_identity import compare_identity
+    from app.services.leaflets.leaflet_identity import compare_identity
 
     text = 'Fixture Tablets\n10 mg film-coated tablets\nManufacturer\nFixture Pharma'
     expected = {'通用名': 'OldFixture', '规格': '10mg', '厂家': 'Fixture Pharma'}
@@ -441,7 +442,7 @@ def test_automatic_usage_api_checks_source_identity(
 ):
     from app.api import leaflets
     from app.schemas.models import UserProfile
-    from app.services.auth_service import get_current_user
+    from app.services.auth.auth_service import get_current_user
 
     source_url = "https://www.panadol.com/fixture/leaflet"
     source_html = (

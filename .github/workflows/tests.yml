@@ -47,6 +47,8 @@ jobs:
           cache-dependency-path: backend/requirements*.txt
       - name: Install dependencies
         run: python -m pip install -r backend/requirements.txt -r backend/requirements-migrations.txt -r backend/requirements-leaflet-pdf.txt -r backend/requirements-dev.txt
+      - name: Validate dependency consistency
+        run: python -m pip check
       - name: Run backend tests
         working-directory: backend
         run: python -m pytest -q tests --disable-warnings
@@ -58,7 +60,21 @@ jobs:
           MYSQL_PASSWORD: fixture-password
           AUTH_TOKEN_SECRET: fixture-secret-at-least-32-characters
           DATABASE_URL: mysql+pymysql://fixture:fixture-password@mysql:3306/health_optimization_test
-        run: docker compose --profile cache --profile test config --quiet
+        run: docker compose --profile cache --profile monitoring config --quiet
+      - name: Build API and notification images without OCR dependencies
+        env:
+          MYSQL_ROOT_PASSWORD: fixture-root
+          MYSQL_PASSWORD: fixture-password
+          AUTH_TOKEN_SECRET: fixture-secret-at-least-32-characters
+          DATABASE_URL: mysql+pymysql://fixture:fixture-password@mysql:3306/health_optimization_test
+        run: docker compose build backend notification-worker
+      - name: Check isolated API imports
+        run: >-
+          docker run --rm --network none
+          -e DATABASE_URL=sqlite:// -e APP_ENV=development
+          -e LOCAL_LLM_PROVIDER=ollama
+          health-assistant-backend:latest python -c
+          "import importlib.util; import app.main; assert importlib.util.find_spec('paddleocr') is None; assert importlib.util.find_spec('sentence_transformers') is None"
 
   frontend:
     runs-on: ubuntu-latest

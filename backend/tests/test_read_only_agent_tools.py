@@ -1,5 +1,5 @@
 from app.schemas.models import RagSource
-from app.services import rag_service
+from app.services.ai import rag_service
 
 
 def test_tool_plan_routes_medicine_follow_up_to_approved_leaflets_only():

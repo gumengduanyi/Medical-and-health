@@ -16,7 +16,7 @@ from app.core.config import Settings, settings
 from app.db import session as database
 from app.db.models import AuthSessionORM, RateLimitBucketORM, UserORM
 from app.schemas.models import AuthLoginRequest
-from app.services import auth_service
+from app.services.auth import auth_service
 
 
 @pytest.fixture

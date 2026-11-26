@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services.ocr_process import ResidentOcrWorker
+from app.services.ocr.ocr_process import ResidentOcrWorker
 
 
 FAKE_WORKER = '''
@@ -98,7 +98,7 @@ def test_diagnostic_output_cannot_block_protocol(worker, tmp_path):
 
 
 def test_response_size_limit_reaps_process(worker, tmp_path, monkeypatch):
-    from app.services import ocr_process
+    from app.services.ocr import ocr_process
 
     monkeypatch.setattr(ocr_process, 'MAX_RESPONSE_BYTES', 1024)
     with pytest.raises(RuntimeError, match='size limit'):
@@ -132,7 +132,8 @@ def test_shutdown_interrupts_inflight_request_without_leaving_process(worker, tm
 
 @pytest.mark.parametrize('kind', ['medicine', 'report'])
 def test_model_constructor_only_runs_once_per_worker(monkeypatch, kind):
-    from app.services.ocr_worker import OcrEngine
+    from app.services.ocr.ocr_worker import OcrEngine
+    from app.services.ocr import ocr_worker
 
     calls = []
     predictor = object()
@@ -140,6 +141,9 @@ def test_model_constructor_only_runs_once_per_worker(monkeypatch, kind):
         calls.append(options)
         return predictor
     monkeypatch.setitem(sys.modules, 'paddleocr', SimpleNamespace(PaddleOCR=model, PPStructureV3=model))
+    monkeypatch.setattr(ocr_worker, 'report_model_options', lambda config: {
+        'text_detection_model_dir': 'fixture-report-models',
+    })
     engine = OcrEngine(kind, {'use_orientation': True, 'crop_model': 'off',
                               'use_tables': True, 'use_unwarping': True})
     engine._load()
@@ -154,11 +158,22 @@ def test_model_constructor_only_runs_once_per_worker(monkeypatch, kind):
         assert calls[0]['text_detection_model_name'] == 'PP-OCRv5_mobile_det'
     else:
         assert calls[0]['use_doc_unwarping'] is True
-        assert calls[0]['use_table_recognition'] is True
+        assert calls[0]['text_detection_model_dir'] == 'fixture-report-models'
+
+
+def test_medicine_crop_module_loads_after_domain_move(monkeypatch):
+    from app.services.ocr.ocr_worker import OcrEngine
+    from pathlib import Path
+
+    monkeypatch.setitem(sys.modules, 'paddleocr', SimpleNamespace(PaddleOCR=lambda **kwargs: object()))
+    engine = OcrEngine('medicine', {'use_orientation': False, 'crop_model': 'mobile'})
+    engine._load()
+    assert engine.crop_module.plan_regions({'overall_ocr_res': {}}) == []
+    assert Path(engine.crop_module.__file__).parent.name == 'medicines'
 
 
 def test_report_wrapper_preserves_engine_options(monkeypatch, tmp_path):
-    from app.services import ocr_service
+    from app.services.ocr import ocr_service
 
     calls = []
     def run(*args):
@@ -176,7 +191,7 @@ def test_report_wrapper_preserves_engine_options(monkeypatch, tmp_path):
 
 
 def test_shutdown_prevents_queued_jobs_from_spawning_new_workers(tmp_path):
-    from app.services import ocr_process
+    from app.services.ocr import ocr_process
 
     ocr_process.shutdown_ocr_workers()
     try:
@@ -218,7 +233,7 @@ def test_application_lifespan_closes_ocr_workers_on_failure(monkeypatch):
 
 
 def test_report_json_view_excludes_images_and_preserves_table_geometry():
-    from app.services.ocr_worker import prediction_data
+    from app.services.ocr.ocr_worker import prediction_data
 
     table = {'cell_box_list': [[0, 0, 20, 10]], 'pred_html': '<table></table>',
              'table_ocr_pred': {'rec_texts': ['Fixture'], 'rec_polys': [[[0, 0], [20, 0], [20, 10], [0, 10]]]}}
@@ -235,7 +250,7 @@ def test_report_json_view_excludes_images_and_preserves_table_geometry():
 
 
 def test_report_export_keeps_html_but_skips_unused_visual_and_xlsx_artifacts(tmp_path):
-    from app.services.ocr_worker import export_report
+    from app.services.ocr.ocr_worker import export_report
 
     calls = []
     prediction = SimpleNamespace(

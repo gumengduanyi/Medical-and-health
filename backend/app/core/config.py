@@ -1,6 +1,7 @@
 from typing import Literal
+from urllib.parse import urlsplit
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -20,6 +21,10 @@ class Settings(BaseSettings):
     auth_refresh_ttl_seconds: int = Field(default=604800, ge=3600, le=2592000)
     ai_rate_limit_requests: int = Field(default=20, ge=1, le=1000)
     ai_rate_limit_window_seconds: int = Field(default=60, ge=1, le=3600)
+    login_rate_limit_requests: int = Field(default=30, ge=1, le=1000)
+    refresh_rate_limit_requests: int = Field(default=60, ge=1, le=1000)
+    upload_rate_limit_requests: int = Field(default=20, ge=1, le=1000)
+    entry_rate_limit_window_seconds: int = Field(default=60, ge=1, le=3600)
     metrics_token: str = ""
     log_level: str = "INFO"
     log_json: bool = True
@@ -29,6 +34,9 @@ class Settings(BaseSettings):
     vector_db_url: str = ""
     vector_collection: str = "health_documents_bge_m3"
     local_llm_base_url: str = "http://localhost:11434"
+    local_llm_provider: Literal["ollama", "llama_cpp"] = "ollama"
+    local_llm_chat_base_url: str = ""
+    local_llm_api_key: SecretStr = SecretStr("")
     local_llm_model: str = "qwen3:14b"
     fast_llm_model: str = "qwen2.5:7b"
     local_llm_enabled: bool = False
@@ -50,10 +58,15 @@ class Settings(BaseSettings):
     ocr_max_side: int = Field(default=2400, ge=640, le=4800)
     ocr_max_image_pixels: int = Field(default=40_000_000, ge=1_000_000, le=100_000_000)
     ocr_max_pending_jobs: int = Field(default=2, ge=1, le=20)
+    ocr_max_active_jobs: int = Field(default=2, ge=1, le=20)
+    ocr_max_owner_jobs: int = Field(default=2, ge=1, le=20)
+    ocr_max_owner_active_jobs: int = Field(default=1, ge=1, le=20)
+    ocr_idle_poll_max_seconds: float = Field(default=5.0, ge=0.5, le=30)
     ocr_worker_enabled: bool = True
     ocr_use_orientation: bool = True
     ocr_use_unwarping: bool = True
     ocr_save_engine_result: bool = False
+    ocr_cpu_threads: int = Field(default=4, ge=1, le=32)
     leaflet_output_dir: str = "./uploads/leaflets"
     leaflet_browser_timeout_seconds: int = 30
     leaflet_browser_ready_timeout_seconds: int = 8
@@ -95,6 +108,11 @@ class Settings(BaseSettings):
         return [user_id.strip() for user_id in self.leaflet_admin_user_ids.split(",") if user_id.strip()]
 
     def validate_runtime(self) -> None:
+        if self.local_llm_provider == "llama_cpp":
+            chat_url = self.local_llm_chat_base_url.strip()
+            parsed_chat_url = urlsplit(chat_url)
+            if parsed_chat_url.scheme not in ("http", "https") or not parsed_chat_url.hostname:
+                raise ValueError("LOCAL_LLM_CHAT_BASE_URL must be an absolute HTTP(S) URL when llama.cpp is selected")
         if self.app_env == "production":
             if (len(self.auth_token_secret) < 32 or self.auth_token_secret.startswith(("dev-", "change-me", "<"))):
                 raise ValueError("Production requires a generated AUTH_TOKEN_SECRET of at least 32 characters")

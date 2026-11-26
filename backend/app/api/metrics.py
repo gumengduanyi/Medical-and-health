@@ -22,6 +22,8 @@ def metrics(request: Request):
     from app.db.session import SessionLocal
 
     lines = http_metrics()
+    from app.services.ai.web_search_service import metrics as search_metrics
+    lines.extend(search_metrics())
     with SessionLocal() as session:
         for model, name, states in (
             (OcrJobORM, "health_ocr_jobs", ("queued", "processing", "succeeded", "failed")),
@@ -33,6 +35,13 @@ def metrics(request: Request):
         active = session.scalar(select(func.count()).select_from(AiSessionORM).where(
             AiSessionORM.expires_at > datetime.now(timezone.utc).replace(tzinfo=None)))
         lines.extend(["# TYPE health_ai_sessions_active gauge", f"health_ai_sessions_active {active}"])
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        oldest = session.scalar(select(func.min(OcrJobORM.created_at)).where(OcrJobORM.status == "queued"))
+        age = max(0, (now - oldest).total_seconds()) if oldest else 0
+        lines.extend(["# TYPE health_ocr_oldest_queued_seconds gauge", f"health_ocr_oldest_queued_seconds {age:.3f}"])
+        recent_unknown = session.scalar(select(func.count()).select_from(NotificationOutboxORM).where(
+            NotificationOutboxORM.status == "unknown", NotificationOutboxORM.updated_at > now - __import__("datetime").timedelta(hours=1)))
+        lines.extend(["# TYPE health_notifications_recent_unknown gauge", f"health_notifications_recent_unknown {recent_unknown}"])
         pool = session.get_bind().pool
         checkedout = getattr(pool, "checkedout", None)
         if callable(checkedout):

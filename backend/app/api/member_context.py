@@ -3,8 +3,8 @@ from starlette.concurrency import run_in_threadpool
 
 from app.db.member_scope import CURRENT_MEMBER
 from app.schemas.models import UserProfile
-from app.services.auth_service import get_current_user
-from app.services.family_service import resolve_member
+from app.services.auth.auth_service import get_current_user
+from app.services.health.family_service import resolve_member
 
 
 async def member_context(user: UserProfile = Depends(get_current_user),

@@ -2,7 +2,7 @@ from copy import deepcopy
 
 import pytest
 
-from app.services.ocr_service import (
+from app.services.ocr.ocr_service import (
     _extract_table_fields, _fields_from_table_html, _table_html_from_geometry,
 )
 

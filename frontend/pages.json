@@ -56,7 +56,7 @@
       "root": "pages-sub",
       "pages": [
         {
-          "path": "healthInfo/healthInfo",
+          "path": "health_info/health_info",
           "style": { "navigationStyle": "custom", "navigationBarTextStyle": "white" }
         },
         {

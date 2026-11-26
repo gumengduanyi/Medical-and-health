@@ -6,7 +6,12 @@ from pydantic import ValidationError
 
 from app.schemas.ai import QueryPlan, QueryArguments, ToolCall
 from app.schemas.models import ChatResponse, RagSource
-from app.services import ai_data_tools, ai_facts, ai_orchestrator, ai_planner, ai_sessions, symptom_service
+from app.services.ai import ai_data_tools
+from app.services.ai import ai_facts
+from app.services.ai import ai_orchestrator
+from app.services.ai import ai_planner
+from app.services.ai import ai_sessions
+from app.services.health import symptom_service
 
 
 def forbidden(*args, **kwargs):
@@ -127,7 +132,7 @@ def test_session_state_is_shared_across_processes_and_scopes(tmp_path, monkeypat
     sid, _ = ai_sessions.load('owner:member-a')
     ai_sessions.save('owner:member-a', sid, {'intent': 'symptom_consult', 'symptom': {'age': 30}})
     code = (
-        "import json,sys; from app.services import ai_sessions; "
+        "import json,sys; from app.services.ai import ai_sessions; "
         "sid,state=ai_sessions.load('owner:member-a',sys.argv[1]); "
         "state['symptom']['age']=31; ai_sessions.save('owner:member-a',sid,state); "
         "print(json.dumps(state))"
@@ -303,7 +308,7 @@ def test_structured_parser_uses_json_schema_and_bounded_timeout(monkeypatch):
     def open_request(req, timeout):
         seen.update(payload=json.loads(req.data), timeout=timeout)
         return Response()
-    monkeypatch.setattr(ai_planner.OPENER, 'open', open_request)
+    monkeypatch.setattr(ai_planner.llm_client.OPENER, 'open', open_request)
     budget = ai_planner.Budget()
     plan = ai_planner.parse_plan('我的年龄', budget)
     assert plan.calls[0].arguments.fields == ['age']
@@ -318,7 +323,7 @@ def test_session_delete_endpoint_is_authenticated_and_owner_bound(member_api_db,
     from app.db import session as db_session
     from app.api import ai
     from app.schemas.models import UserProfile
-    from app.services.auth_service import get_current_user
+    from app.services.auth.auth_service import get_current_user
     monkeypatch.setattr(db_session, 'SessionLocal', sessionmaker(bind=member_api_db, expire_on_commit=False))
     app = FastAPI()
     app.include_router(ai.router, prefix='/api')
@@ -376,14 +381,14 @@ def test_numeric_evidence_rejects_swapped_metric_values():
 
 
 def test_unavailable_explanation_preserves_original_database_card(monkeypatch):
-    from app.services import rag_service
+    from app.services.ai import rag_service
     def execute(call, owner):
         return RagSource(id='data', title='Original report', source_type='report_metric',
                          excerpt=json.dumps({'status': 'ready', 'results': [
                              {'label': '空腹血糖', 'value': '5.1', 'unit': 'mmol/L',
                               'reference': '3.9-6.1', 'date': '2026-11-01'}]}))
     monkeypatch.setattr(ai_data_tools, 'execute_call', execute)
-    monkeypatch.setattr(rag_service, '_call_ollama_chat', lambda *a, **k: '空腹血糖是 51 mg/dL [E1]')
+    monkeypatch.setattr(rag_service, '_call_local_chat', lambda *a, **k: '空腹血糖是 51 mg/dL [E1]')
     result = ai_orchestrator.reply('解释我的最新空腹血糖', owner_id='explanation-owner')
     assert result.status == 'limited'
     assert '5.1 mmol/L' in result.cards[0].text
@@ -429,7 +434,7 @@ def test_public_topic_is_not_mislabelled_as_medicine_knowledge():
 
 
 def test_source_search_only_receives_sanitized_public_topic(monkeypatch):
-    from app.services import rag_service
+    from app.services.ai import rag_service
     queries = []
     monkeypatch.setattr(rag_service.web_search_service, 'search', lambda q: queries.append(q) or [])
     _, sources = rag_service._run_read_only_tools(['search_local_web'],

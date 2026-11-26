@@ -6,3 +6,16 @@ __pycache__
 health_assistant.db
 uploads
 runtime
+.git
+.DS_Store
+._*
+.env.*
+*.db-*
+tests
+docs
+*.md
+requirements-dev.txt
+.coverage*
+htmlcov
+.mypy_cache
+.ruff_cache

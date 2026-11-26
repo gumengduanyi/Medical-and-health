@@ -1,8 +1,9 @@
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.schemas.models import HealthProfile, UserProfile
-from app.services import data_store, health_score
-from app.services.auth_service import get_current_user
+from app.services.platform import data_store
+from app.services.health import health_score
+from app.services.auth.auth_service import get_current_user
 
 from app.api.member_context import member_context
 router = APIRouter(prefix="/health", tags=["health"], dependencies=[Depends(member_context)])

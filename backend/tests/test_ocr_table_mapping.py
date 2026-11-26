@@ -1,4 +1,4 @@
-from app.services.ocr_service import _fields_from_table_html
+from app.services.ocr.ocr_service import _fields_from_table_html
 
 
 def test_english_headers_select_current_result_not_previous_result():

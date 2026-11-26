@@ -12,8 +12,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.apply and not args.confirm_legacy_writers_stopped:
         parser.error('--apply requires --confirm-legacy-writers-stopped; do not migrate while old APIs can recreate private vectors')
-    from app.services.rag_service import build_corpus
-    from app.services.vector_service import reconcile_documents
+    from app.services.ai.rag_service import build_corpus
+    from app.services.ai.vector_service import reconcile_documents
 
     # Read current database approvals first. A database outage must never look like an empty corpus.
     try:
