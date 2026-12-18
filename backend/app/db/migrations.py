@@ -1,7 +1,7 @@
 """Explicit versioned migrations, never an implicit production startup ALTER."""
 from pathlib import Path
 
-HEAD = '0005_runtime_controls'
+HEAD = '0006_medicine_images'
 
 
 def config(connection=None):

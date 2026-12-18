@@ -82,7 +82,7 @@ cp .env.example .env
 uvicorn app.main:app --host 0.0.0.0 --port 8000 --loop asyncio --http h11 --workers 1 --no-access-log
 ```
 
-本机 PaddleOCR 使用单独环境：`pip install -r requirements-ocr.txt` 后，将 `OCR_PYTHON` 指向该环境；仅安装 API 依赖不代表已具备 OCR 模型和运行库。Compose 使用 `ocr-worker` 构建目标承载 OCR，API 使用 `api` 目标，不再把 PaddleOCR 和 `sentence-transformers` 装进 API 镜像。可选 reranker 需额外安装 `requirements-reranker.txt` 并预置模型缓存。正式环境已迁移至 `0004_ocr_jobs`；当前源码要求 `0005_runtime_controls` 才能启动，但迁移前不能启动新镜像。
+本机 PaddleOCR 使用单独环境：`pip install -r requirements-ocr.txt` 后，将 `OCR_PYTHON` 指向该环境；仅安装 API 依赖不代表已具备 OCR 模型和运行库。Compose 使用 `ocr-worker` 构建目标承载 OCR，API 使用 `api` 目标，不再把 PaddleOCR 和 `sentence-transformers` 装进 API 镜像。可选 reranker 需额外安装 `requirements-reranker.txt` 并预置模型缓存。正式环境历史记录见部署审计；当前源码要求 `0006_medicine_images` 才能启动，升级前须备份并运行迁移，不能先启动新镜像。
 
 ### AI 配置要点
 

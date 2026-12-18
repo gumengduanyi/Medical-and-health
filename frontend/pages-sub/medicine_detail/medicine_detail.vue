@@ -6,6 +6,7 @@
     <template v-else-if="medicine">
       <view class="card">
         <text class="title">{{ medicine.name }}</text>
+        <MedicinePhoto :src="medicine.imagePath || medicine.image_path || ''" />
         <text>用法用量：{{ medicine.dose || '未填写' }}</text>
         <text>规格：{{ medicine.specification || '未填写' }}</text>
         <text>生产厂家：{{ medicine.manufacturer || '未填写' }}</text>
@@ -73,6 +74,7 @@
 
 <script>
 import { getMedicine, removeMedicine } from '@/services/modules/medicine.service.js'
+import MedicinePhoto from '@/components/MedicinePhoto.vue'
 import { inspectCabinet } from '@/services/modules/workflow.service.js'
 import { discoverLeaflet } from '@/services/modules/leaflet.service.js'
 import { safeNavigateBack, smoothNavigateTo } from '@/utils/router.js'
@@ -83,6 +85,7 @@ function confirm(title, content) {
 }
 
 export default {
+  components: { MedicinePhoto },
   data() {
     return { id: '', medicine: null, loading: false, error: '', busy: false, quantity: '', findings: [], inspectionError: '', knowledge: [], knowledgeMessage: '', knowledgeLoading: false, discovering: false, sourceLinks: [], sourceMessage: '',
       movements: [], movementError: '', movementKind: 'consume', movementQuantity: '', explicitBatch: false, movementKey: '', restockKey: '', undoKeys: {},

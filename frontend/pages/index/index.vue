@@ -355,4 +355,26 @@ export default {
 .quick-icon { width: 32rpx; height: 32rpx; }
 .quick-title { display: block; margin-top: 16rpx; font-size: 28rpx; line-height: 1.2; font-weight: 700; color: #17231F; }
 .quick-desc { display: block; margin-top: 12rpx; font-size: 24rpx; line-height: 1.4; color: #71817A; }
+
+.page-container { background: #F7F8F4; }
+.custom-nav { background: rgba(247, 248, 244, 0.94); border-color: #E6E8DF; }
+.nav-title, .section-title { color: #173F35; }
+.page-content { padding-left: 28rpx; padding-right: 28rpx; }
+.dashboard-hero { min-height: 230rpx; padding: 34rpx 30rpx; border-radius: 30rpx; background: linear-gradient(135deg, #173F35 0%, #285F50 100%); box-shadow: 0 18rpx 38rpx rgba(23, 63, 53, 0.16); }
+.greet-date { color: #B6D4C5; }
+.hero-summary { color: #D6E8DF; }
+.greet-score { border-color: #55CBB3; background: rgba(255, 255, 255, 0.08); }
+.greet-score-value { color: #8BE0CA; }
+.today-focus { background: #FFFFFF; border: 1rpx solid #E8E9E2; box-shadow: 0 8rpx 20rpx rgba(24, 57, 47, 0.04); }
+.focus-icon { background: #F9E9C9; color: #9A6922; }
+.focus-title { color: #173F35; }
+.focus-desc { color: #74837C; }
+.overview-head, .quick-head { margin-top: 38rpx; }
+.section-kicker { color: #4EAA91; }
+.metric-strip { border-color: #EBECE6; border-radius: 24rpx; box-shadow: 0 8rpx 22rpx rgba(24, 57, 47, 0.045); }
+.metric-value { color: #173F35; }
+.trend-card, .quick-card { border-color: #EBECE6; box-shadow: 0 8rpx 22rpx rgba(24, 57, 47, 0.045); }
+.quick-card.mint { background: #EAF5EF; border-color: #D7E9DE; }
+.quick-card.blue { background: #EDF4F3; border-color: #DCEAE7; }
+.quick-card.amber { background: #F8F2E5; border-color: #EEE4CD; }
 </style>

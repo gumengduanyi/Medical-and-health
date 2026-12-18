@@ -35,7 +35,7 @@
 | `medicine_movements` | 库存流水：`owner_id`、`medicine_id`、幂等 `request_id`、操作类型/数量/变更、撤销关联和时间 |
 | `drug_leaflets` | 说明书：产品身份、来源 URL/类型、内容 hash、抓取时间、确认人、审核状态/审核人、索引状态、解析版本 |
 | `drug_leaflet_sections` | 说明书章节：`leaflet_id`、章节名、顺序、内容、hash |
-| `upload_assets` | 附件：`owner_id`、唯一文件名、URL、大小、内容类型、创建时间 |
+| `upload_assets` | 附件：`owner_id` / `member_id`、唯一文件名、URL、大小、内容类型、创建时间；`0006` 增加可空二进制 `content`（MySQL MEDIUMBLOB），保存药品图片内容 |
 | `notification_budgets` | 用户/模板的剩余订阅额度 |
 | `notification_consents` | 用户订阅授权请求、模板、接受状态及时间 |
 | `notification_outbox` | 待发通知：账号、模板、类型、关联对象、到期时间、发送状态、重试和错误码 |
@@ -47,6 +47,19 @@
 `0004_ocr_jobs` 正式库暂时没有 `auth_sessions` 和 `rate_limit_buckets`；该两表由尚未部署的 `0005_runtime_controls` 新增。不要仅依据当前源码判断生产库已具备这些表。
 
 档案、药品、健康记录、报告、诊疗、附件、库存流水、用药计划和打卡均有 `member_id`。原日期字符串保留，并增加 `DATE` 与解析状态；指标保留原 `value`、单位、范围，旁路保存 `numeric_value DECIMAL(30,10)`、比较符和数值类型。限定值不冒充精确值，缺失/无效不猜填。详见 [数据保留与类型](MIGRATIONS.md#数据保留与类型)。
+
+## 药品图片（二进制入库，源码版本 `0006_medicine_images`）
+
+- 药品 OCR 上传时，原图字节同时写入 `upload_assets.content`。普通图片上传后，在保存药品或编辑药品时校验账号、成员及图片格式，并将原图写入同一资产行；药品的 `image_path` 保留私有附件 URL。
+- 图片不作为 Base64 混入药品列表 JSON。`content` 延迟加载，药箱列表和详情页通过带 Bearer 及成员头的下载请求获取图片，展示本地临时文件，支持点击预览和失败重试。
+- 下载优先从数据库返回图片字节。已经入库的照片不依赖磁盘文件；OCR 处理仍需磁盘工作副本。旧的磁盘照片在再次保存对应药品时入库，迁移本身不批量读取或删除历史照片。数据库无字节时仍兼容原上传目录及 OCR 图片目录。
+- 单张图片上限 15MB；MySQL 使用 MEDIUMBLOB，部署时检查 `max_allowed_packet` 大于图片和 SQL 协议开销（例如 32MB），备份需包含二进制列。账号和成员隔离与原附件接口一致。
+- 升级顺序：备份、停止 API/worker 写入，使用新镜像执行迁移并确认版本为 `0006_medicine_images`，再启动新服务。迁移仅增加可空列，不丢弃旧 URL、文件或业务数据；没有对现有运行数据库自动执行升级。
+
+```bash
+python -m scripts.migrate_database
+python -m scripts.migrate_database --apply --confirm-backup
+```
 
 ## 关联与约束
 

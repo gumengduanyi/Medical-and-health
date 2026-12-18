@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 
 
 def consume(key: str, limit: int, window: int) -> None:
+    """数据库版本限流（Redis 不可用时的降级方案）"""
     from app.db.session import SessionLocal
 
     bucket_id = hashlib.sha256(key.encode()).hexdigest()
@@ -54,20 +55,31 @@ def consume(key: str, limit: int, window: int) -> None:
         raise HTTPException(429, "请求过于频繁，请稍后重试", headers={"Retry-After": str(retry_after)})
 
 
+def _get_rate_limit_consume():
+    """根据配置选择限流实现：优先使用 Redis，降级到数据库"""
+    if settings.redis_url:
+        try:
+            from app.core.redis_rate_limit import consume_redis
+            return consume_redis
+        except ImportError:
+            logger.warning("Redis rate limiter not available, using database fallback")
+    return consume
+
+
 def limit_ai(user: UserProfile = Depends(get_current_user)) -> None:
-    consume("ai:" + user.id, settings.ai_rate_limit_requests, settings.ai_rate_limit_window_seconds)
+    _get_rate_limit_consume()("ai:" + user.id, settings.ai_rate_limit_requests, settings.ai_rate_limit_window_seconds)
 
 
 def limit_login(request: Request) -> None:
     # Only the ASGI peer is trusted; arbitrary forwarded headers grant no new quota.
     peer = request.client.host if request.client else "unknown"
-    consume("login:" + peer, settings.login_rate_limit_requests, settings.entry_rate_limit_window_seconds)
+    _get_rate_limit_consume()("login:" + peer, settings.login_rate_limit_requests, settings.entry_rate_limit_window_seconds)
 
 
 def limit_upload(user: UserProfile = Depends(get_current_user)) -> None:
-    consume("upload:" + user.id, settings.upload_rate_limit_requests, settings.entry_rate_limit_window_seconds)
+    _get_rate_limit_consume()("upload:" + user.id, settings.upload_rate_limit_requests, settings.entry_rate_limit_window_seconds)
 
 
 def limit_refresh(request: Request) -> None:
     peer = request.client.host if request.client else "unknown"
-    consume("refresh-source:" + peer, settings.refresh_rate_limit_requests, settings.entry_rate_limit_window_seconds)
+    _get_rate_limit_consume()("refresh-source:" + peer, settings.refresh_rate_limit_requests, settings.entry_rate_limit_window_seconds)

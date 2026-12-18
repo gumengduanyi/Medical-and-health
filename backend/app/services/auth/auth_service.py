@@ -84,12 +84,26 @@ def _create_auth_session(user_id: str) -> tuple[str, str]:
     refresh_token = secrets.token_urlsafe(48)
     now = _now()
     with SessionLocal.begin() as session:
-        expired = list(session.scalars(select(AuthSessionORM.id).where(AuthSessionORM.expires_at <= now).limit(100)))
+        # Cleanup expired sessions: limit per-user to avoid scanning entire table
+        expired = list(session.scalars(select(AuthSessionORM.id).where(
+            AuthSessionORM.owner_id == user_id, AuthSessionORM.expires_at <= now).limit(50)))
         if expired:
             session.execute(delete(AuthSessionORM).where(AuthSessionORM.id.in_(expired)))
         session.add(AuthSessionORM(id=session_id, owner_id=user_id, refresh_hash=_refresh_hash(refresh_token),
                                   expires_at=now + timedelta(seconds=settings.auth_refresh_ttl_seconds), revoked=False))
     return _issue_token(user_id, session_id), refresh_token
+
+
+def cleanup_expired_sessions(batch_size: int = 500) -> int:
+    """定期清理过期会话，返回清理数量。建议通过定时任务调用。"""
+    now = _now()
+    with SessionLocal.begin() as session:
+        expired = list(session.scalars(select(AuthSessionORM.id).where(
+            AuthSessionORM.expires_at <= now).limit(batch_size)))
+        if expired:
+            session.execute(delete(AuthSessionORM).where(AuthSessionORM.id.in_(expired)))
+            return len(expired)
+    return 0
 
 
 def login_with_wechat(payload: AuthLoginRequest) -> AuthLoginResponse:

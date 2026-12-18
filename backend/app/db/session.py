@@ -57,6 +57,9 @@ def _init_db_once() -> None:
             if f"ix_{table_name}_owner_id" not in indexes:
                 with engine.begin() as connection:
                     connection.execute(text(f"CREATE INDEX ix_{table_name}_owner_id ON {table_name} (owner_id)"))
+    if "content" not in {column["name"] for column in inspect(engine).get_columns("upload_assets")}:
+        with engine.begin() as connection:
+            connection.execute(text("ALTER TABLE upload_assets ADD COLUMN content BLOB NULL"))
     if "medical_record_items" in inspect(engine).get_table_names():
         columns = {column["name"] for column in inspect(engine).get_columns("medical_record_items")}
         if "position" not in columns:

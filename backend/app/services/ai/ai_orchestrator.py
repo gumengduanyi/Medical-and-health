@@ -13,6 +13,7 @@ from app.schemas.models import ChatResponse
 from app.services.ai import ai_data_tools, ai_facts, ai_planner, ai_sessions
 from app.services.health import symptom_service
 from app.db.member_scope import session_scope_key
+from app.core.sanitizer import sanitize_message
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +24,7 @@ def _execute_calls(calls, owner_id):
         try:
             return ai_data_tools.execute_call(call, owner_id)
         finally:
+            # 记录工具调用但不记录参数敏感内容
             logger.info('AI read tool=%s elapsed_ms=%.1f', call.name, (time.monotonic() - started) * 1000)
 
     if len(calls) < 2:
@@ -35,6 +37,10 @@ def _execute_calls(calls, owner_id):
 
 
 def reply(message, *, context=None, owner_id=None, history=None, document_reply=None):
+    # 日志中脱敏用户消息
+    logger.info('AI chat request owner=%s message_len=%d', owner_id or 'anonymous', len(message))
+    logger.debug('AI chat message_preview=%s', sanitize_message(message, max_length=50))
+    
     budget = ai_planner.Budget()
     token = ai_planner.CURRENT_BUDGET.set(budget)
     try:

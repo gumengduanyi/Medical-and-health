@@ -18,7 +18,7 @@ function load(file, deps = {}) {
     API_CONFIG: deps.API_CONFIG || { baseURL: 'http://localhost:8000/api' },
     uploadPhoto: deps.uploadPhoto, uploadReportFile: deps.uploadReportFile }
   vm.runInNewContext(attachmentsSource, attachmentsContext)
-  const ctx = { module: { exports: {} }, uni: {}, FloatingAction: {}, OcrRegionCandidates: {}, LeafletUsageFallback: {},
+  const ctx = { module: { exports: {} }, uni: {}, FloatingAction: {}, MedicinePhoto: {}, OcrRegionCandidates: {}, LeafletUsageFallback: {},
     leafletUsage: mixinContext.module.exports, reportAttachments: attachmentsContext.module.exports, setTimeout, ...deps }
   vm.runInNewContext(script, ctx)
   const def = ctx.module.exports
@@ -32,6 +32,43 @@ function load(file, deps = {}) {
 const cabinet = 'pages/medication/medication.vue'
 const form = 'pages-sub/ocr_scan/ocr_scan.vue'
 const detail = 'pages-sub/medicine_detail/medicine_detail.vue'
+test('medicine photo downloads private content, rejects stale results and previews the local file', async () => {
+  const downloads = []
+  const previews = []
+  const photo = load('components/MedicinePhoto.vue', {
+    downloadFile: ({ url }) => new Promise(resolve => downloads.push({ url, resolve })),
+    uni: { previewImage: options => previews.push(options) }
+  })
+  photo.src = '/api/upload/assets/first.png'
+  const first = photo.load()
+  photo.src = '/api/upload/assets/second.png'
+  const second = photo.load()
+  downloads[0].resolve('old-local.png')
+  await first
+  assert.equal(photo.localPath, '')
+  downloads[1].resolve('current-local.png')
+  await second
+  assert.equal(photo.localPath, 'current-local.png')
+  photo.preview()
+  assert.equal(previews[0].current, 'current-local.png')
+  photo.imageFailed()
+  assert.match(photo.error, /无法显示/)
+})
+
+test('medicine photo reports download failures and allows retry', async () => {
+  let fail = true
+  const photo = load('components/MedicinePhoto.vue', {
+    downloadFile: async () => { if (fail) throw new Error('图片不存在'); return 'local.png' }
+  })
+  photo.src = '/api/upload/assets/photo.png'
+  await photo.load()
+  assert.equal(photo.error, '图片不存在')
+  assert.equal(photo.loading, false)
+  fail = false
+  await photo.load()
+  assert.equal(photo.localPath, 'local.png')
+  assert.equal(photo.error, '')
+})
 test('all registered pages resolve to an existing source file', () => {
   const config = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'pages.json'), 'utf8'))
   const routes = [...config.pages.map(page => page.path),

@@ -31,6 +31,7 @@ def test_versioned_migration_preserves_legacy_rows_and_is_repeatable(tmp_path):
     assert inspect(engine).has_table('ocr_queue_lock')
     assert inspect(engine).has_table('auth_sessions')
     assert inspect(engine).has_table('rate_limit_buckets')
+    assert 'content' in {column['name'] for column in inspect(engine).get_columns('upload_assets')}
     with engine.connect() as connection:
         assert connection.execute(text('SELECT id FROM ocr_queue_lock')).scalar_one() == 1
     ocr_indexes = inspect(engine).get_indexes('ocr_jobs')

@@ -98,27 +98,40 @@ function refreshAccessToken(revision) {
 async function execute(kind, options) {
   const scope = options.useAuth === false ? null : { revision: getAuthSessionRevision(), member: getActiveMemberId() }
   const sentToken = getAuthToken()
-  try {
-    let result
+  let retryCount = 0
+  const maxRetries = 2
+  
+  while (true) {
     try {
-      result = await sendOnce(kind, options)
+      let result
+      try {
+        result = await sendOnce(kind, options)
+      } catch (error) {
+        checkScope(scope)
+        // 处理 429 限流自动重试
+        if (error.statusCode === 429 && retryCount < maxRetries && error.retryAfter > 0) {
+          retryCount++
+          const delay = Math.min(error.retryAfter * 1000, 30000) // 最多等待 30 秒
+          console.log(`请求被限流，${delay / 1000}秒后自动重试（${retryCount}/${maxRetries}）`)
+          await new Promise(resolve => setTimeout(resolve, delay))
+          continue // 重试
+        }
+        if (!scope || error.statusCode !== 401) throw error
+        if (sentToken === getAuthToken()) await refreshAccessToken(scope.revision)
+        checkScope(scope)
+        result = await sendOnce(kind, options)
+      }
+      checkScope(scope)
+      return result
     } catch (error) {
+      if (error.code === 'AUTH_STORAGE_ERROR') throw normalizeError(error)
       checkScope(scope)
-      if (!scope || error.statusCode !== 401) throw error
-      if (sentToken === getAuthToken()) await refreshAccessToken(scope.revision)
-      checkScope(scope)
-      result = await sendOnce(kind, options)
+      if (scope && error.statusCode === 401) {
+        clearAuthSession()
+        uni.$emit?.('auth:expired')
+      }
+      throw normalizeError(error)
     }
-    checkScope(scope)
-    return result
-  } catch (error) {
-    if (error.code === 'AUTH_STORAGE_ERROR') throw normalizeError(error)
-    checkScope(scope)
-    if (scope && error.statusCode === 401) {
-      clearAuthSession()
-      uni.$emit?.('auth:expired')
-    }
-    throw normalizeError(error)
   }
 }
 

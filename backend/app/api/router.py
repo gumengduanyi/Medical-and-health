@@ -13,6 +13,7 @@ from app.api.reports import router as reports_router
 from app.api.upload import router as upload_router
 from app.api.visits import router as visits_router
 from app.api.metrics import router as metrics_router
+from app.api.admin import router as admin_router  # 管理员路由
 
 from app.api.workflows import router as workflows_router
 
@@ -31,6 +32,7 @@ api_router.include_router(visits_router)
 api_router.include_router(ai_router)
 api_router.include_router(upload_router)
 api_router.include_router(metrics_router)
+api_router.include_router(admin_router)  # 注册管理员路由
 
 versioned_router = APIRouter(prefix="/v1")
 versioned_router.include_router(api_router)

@@ -44,6 +44,7 @@ class OcrCapacityError(RuntimeError):
 
 
 MAX_RETAINED_OCR_JOBS = 500
+MAX_USER_PENDING_JOBS = 5  # 单用户最多待处理任务数
 OCR_JOB_RETENTION = timedelta(hours=24)
 MAX_OCR_ATTEMPTS = 3
 MAX_OCR_RESULT_BYTES = 8 * 1024 * 1024
@@ -79,6 +80,14 @@ def _save_upload(file: UploadFile | None) -> Path:
         raise ValueError("上传的图片为空")
     if len(content) > MAX_OCR_IMAGE_SIZE:
         raise ValueError("图片大小不能超过 15MB")
+
+    # 安全检查
+    from app.core.file_security import validate_image_file
+    try:
+        validate_image_file(content, file.filename or "unknown")
+    except ValueError as e:
+        logger.warning(f"文件上传安全检查失败: {e}")
+        raise
 
     detected_type = detect_image_type(content)
     if detected_type is None:
@@ -405,10 +414,19 @@ def _public_job(job: OcrJobORM) -> dict[str, Any]:
     return payload
 
 
-def _queue_capacity_available(session: Session) -> bool:
+def _queue_capacity_available(session: Session, owner_id: str = "") -> bool:
+    """检查全局队列容量和用户级队列限制"""
     active = session.scalar(select(func.count()).select_from(OcrJobORM).where(
         OcrJobORM.status.in_(("queued", "processing"))))
-    return active < settings.ocr_max_pending_jobs
+    if active >= settings.ocr_max_pending_jobs:
+        return False
+    # 用户级队列限制
+    if owner_id:
+        user_pending = session.scalar(select(func.count()).where(
+            OcrJobORM.owner_id == owner_id, OcrJobORM.status.in_(("queued", "processing"))))
+        if user_pending >= MAX_USER_PENDING_JOBS:
+            return False
+    return True
 
 
 def _prune_ocr_jobs_db(session: Session) -> None:
@@ -588,19 +606,20 @@ def submit_scan_job(file: UploadFile | None, source_type: str = "report", owner_
     if file is not None and len(file.filename or "") > 255:
         raise ValueError("图片文件名过长")
     with _queue_transaction() as session:
-        if not _queue_capacity_available(session):
-            raise OcrCapacityError("OCR 正在处理其他任务，请稍后重试")
+        if not _queue_capacity_available(session, owner_id):
+            raise OcrCapacityError("OCR 任务队列已满或您有过多待处理任务，请稍后重试")
     image_path = None
     try:
         image_path = _save_upload(file)
         job_id = uuid.uuid4().hex
         with _queue_transaction() as session:
-            if not _queue_capacity_available(session):
-                raise OcrCapacityError("OCR 正在处理其他任务，请稍后重试")
+            if not _queue_capacity_available(session, owner_id):
+                raise OcrCapacityError("OCR 任务队列已满或您有过多待处理任务，请稍后重试")
             session.add(UploadAssetORM(
                 id=image_path.name, owner_id=owner_id, filename=image_path.name,
                 url=f"{settings.api_prefix}/upload/assets/{image_path.name}",
                 size=image_path.stat().st_size, content_type="image/jpeg" if image_path.suffix.lower() in {".jpg", ".jpeg"} else f"image/{image_path.suffix.lstrip('.')}",
+                content=image_path.read_bytes() if source_type == "medicine" else None,
             ))
             session.flush()
             job = OcrJobORM(id=job_id, owner_id=owner_id, member_id=member_id,

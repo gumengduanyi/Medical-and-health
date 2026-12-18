@@ -210,4 +210,23 @@ export default {
 .archive-link-title { display: block; font-size: 30rpx; font-weight: 700; color: #17231F; }
 .archive-link-desc { display: block; margin-top: 8rpx; font-size: 24rpx; line-height: 1.4; color: #71817A; }
 .archive-link-arrow { width: 28rpx; height: 28rpx; opacity: 0.55; flex-shrink: 0; }
+
+.page-container { background: #F7F8F4; }
+.custom-nav { background: rgba(247, 248, 244, 0.94); border-color: #E6E8DF; }
+.nav-title, .section-title, .score-title { color: #173F35; }
+.page-content { padding-left: 28rpx; padding-right: 28rpx; }
+.score-banner { min-height: 210rpx; border-color: #EBECE6; border-radius: 26rpx; box-shadow: 0 10rpx 24rpx rgba(24, 57, 47, 0.05); }
+.score-mark { color: #176C5A; background: #E5F2EB; }
+.score-evidence, .trend-card, .state-card, .archive-link { border-color: #EBECE6; box-shadow: 0 8rpx 22rpx rgba(24, 57, 47, 0.045); }
+.score-evidence, .trend-card, .state-card { border-radius: 24rpx; }
+.score-evidence-status { color: #347C63; }
+.metric-pill { border-color: #EBECE6; border-radius: 20rpx; }
+.record-entry { background: #1E7765; border-color: #1E7765; border-radius: 20rpx; }
+.record-entry-title, .record-entry-desc { color: #FFFFFF; }
+.record-entry-icon { background: rgba(255, 255, 255, 0.16); }
+.record-entry-arrow { filter: brightness(0) invert(1); }
+.section-tag { color: #347C63; background: #E7F2EA; }
+.archive-link { border-radius: 20rpx; }
+.report-icon { background: #E7F2EA; }
+.visit-icon { background: #EDF4F3; }
 </style>

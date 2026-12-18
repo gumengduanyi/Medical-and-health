@@ -19,6 +19,7 @@ from app.db.models import MedicineORM, MedicineMovementORM, MedicinePlanORM, Med
 from app.db.session import SessionLocal
 from app.repositories.medicine_repository import MedicineRepository
 from app.schemas.models import Medicine
+from app.services.platform.medicine_images import persist_medicine_image
 
 
 def fail(message, status=409):
@@ -75,6 +76,7 @@ def create_medicine(owner, payload, group_medicine_id=None):
             if identity(source, source.id) != group:
                 fail("新批次必须具有完整且相同的药品身份")
         values = payload.model_dump(exclude={"id", "owner_id", "group_id", "version"})
+        values["image_path"] = persist_medicine_image(session, owner, payload.image_path)
         row = MedicineORM(id=mid, owner_id=owner, group_id=group, version=0, **values)
         session.add(row)
         session.flush()
@@ -92,6 +94,7 @@ def get_medicine(owner, mid):
 def update_medicine(owner, mid, payload):
     with transaction() as session:
         row = owned(session, owner, mid)
+        image_path = persist_medicine_image(session, owner, payload.image_path)
         if row.stock != payload.stock:
             perform_movement(session, owner, mid, "stocktake", payload.stock, "edit:" + uuid4().hex)
         new_group = identity(payload, mid)
@@ -99,6 +102,7 @@ def update_medicine(owner, mid, payload):
             fail("已有计划的药品不可变更身份，请新建药品")
         for key, value in payload.model_dump(exclude={"id", "owner_id", "group_id", "version"}).items():
             setattr(row, key, value)
+        row.image_path = image_path
         row.group_id = new_group
         row.version += 1
         return serialize(row)
