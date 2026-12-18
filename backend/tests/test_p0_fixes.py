@@ -122,12 +122,15 @@ def test_cleanup_expired_sessions(member_api_db):
         assert active is not None
 
 
-def test_ocr_user_queue_limit(member_api_db):
+def test_ocr_user_queue_limit(member_api_db, monkeypatch):
     """测试 OCR 用户级队列限制"""
     from app.services.ocr.ocr_service import _queue_capacity_available
     from app.db.models import OcrJobORM
     from app.db.session import SessionLocal
+    from app.core.config import settings
     from datetime import datetime, timezone
+
+    monkeypatch.setattr(settings, "ocr_max_pending_jobs", 500)
     
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     

@@ -35,7 +35,7 @@ class RedisRateLimiter:
                 # 测试连接
                 self.redis.ping()
                 logger.info("Redis rate limiter initialized successfully")
-            except RedisError as e:
+            except (RedisError, OSError, ValueError) as e:
                 logger.warning(f"Redis rate limiter unavailable: {e}, falling back to database")
                 self.redis = None
     

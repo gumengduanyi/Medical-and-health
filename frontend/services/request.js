@@ -19,12 +19,14 @@ function buildUrl(url, useAuth) {
 function normalizeError(error = {}) {
   const data = error.data || {}
   const detail = Array.isArray(data.detail) ? data.detail.map(item => item.msg || '').filter(Boolean).join('；') : data.detail
+  const headers = error.header || {}
+  const retryAfterHeader = Object.entries(headers).find(([name]) => name.toLowerCase() === 'retry-after')?.[1]
   const fallback = { 401: '登录已过期，请重新登录', 403: '没有访问权限', 429: '请求过于频繁，请稍后重试' }
   return {
     statusCode: error.statusCode || 0,
     code: data.code || error.code || error.errCode || 'REQUEST_ERROR',
     message: data.message || detail || error.errMsg || error.message || fallback[error.statusCode] || '服务暂不可用，请稍后重试',
-    retryAfter: Number(error.retryAfter || error.header?.['Retry-After'] || error.header?.['retry-after']) || 0,
+    retryAfter: Number(error.retryAfter || retryAfterHeader) || 0,
     data
   }
 }

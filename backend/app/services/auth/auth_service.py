@@ -13,7 +13,7 @@ from sqlalchemy import delete, select, update
 
 from app.core.config import settings
 from app.db.models import AuthSessionORM, UserORM
-from app.db.session import SessionLocal
+from app.db import session as database
 from app.schemas.models import AuthLoginRequest, AuthLoginResponse, UserProfile
 
 
@@ -68,7 +68,7 @@ def _decode_token(token: str) -> dict:
 
 def _verify_token(token: str) -> str:
     payload = _decode_token(token)
-    with SessionLocal() as session:
+    with database.SessionLocal() as session:
         row = session.get(AuthSessionORM, payload["sid"])
         if row is None or row.owner_id != payload["sub"] or row.revoked or row.expires_at <= _now():
             raise HTTPException(401, "登录状态已失效")
@@ -83,7 +83,7 @@ def _create_auth_session(user_id: str) -> tuple[str, str]:
     session_id = secrets.token_hex(32)
     refresh_token = secrets.token_urlsafe(48)
     now = _now()
-    with SessionLocal.begin() as session:
+    with database.SessionLocal.begin() as session:
         # Cleanup expired sessions: limit per-user to avoid scanning entire table
         expired = list(session.scalars(select(AuthSessionORM.id).where(
             AuthSessionORM.owner_id == user_id, AuthSessionORM.expires_at <= now).limit(50)))
@@ -97,7 +97,7 @@ def _create_auth_session(user_id: str) -> tuple[str, str]:
 def cleanup_expired_sessions(batch_size: int = 500) -> int:
     """定期清理过期会话，返回清理数量。建议通过定时任务调用。"""
     now = _now()
-    with SessionLocal.begin() as session:
+    with database.SessionLocal.begin() as session:
         expired = list(session.scalars(select(AuthSessionORM.id).where(
             AuthSessionORM.expires_at <= now).limit(batch_size)))
         if expired:
@@ -128,7 +128,7 @@ def login_with_wechat(payload: AuthLoginRequest) -> AuthLoginResponse:
     else:
         raise HTTPException(503, "微信登录尚未配置")
     user_id = f"user_{hashlib.sha256(openid.encode('utf-8')).hexdigest()[:24]}"
-    with SessionLocal() as session:
+    with database.SessionLocal() as session:
         row = session.scalar(select(UserORM).where(UserORM.openid == openid))
         if row is None:
             row = UserORM(id=user_id, openid=openid, nickname=payload.nickname or "微信用户", avatar_url=payload.avatar_url or "")
@@ -149,7 +149,7 @@ def refresh_auth_session(refresh_token: str) -> AuthLoginResponse:
     token_hash = _refresh_hash(refresh_token)
     now = _now()
     rotated = secrets.token_urlsafe(48)
-    with SessionLocal.begin() as session:
+    with database.SessionLocal.begin() as session:
         row = session.scalar(select(AuthSessionORM).where(AuthSessionORM.refresh_hash == token_hash))
         if row is None or row.revoked or row.expires_at <= now:
             raise HTTPException(401, "刷新令牌无效或已过期")
@@ -171,14 +171,14 @@ def refresh_auth_session(refresh_token: str) -> AuthLoginResponse:
 
 def revoke_auth_session(token: str) -> None:
     payload = _decode_token(token)
-    with SessionLocal.begin() as session:
+    with database.SessionLocal.begin() as session:
         session.execute(update(AuthSessionORM).where(AuthSessionORM.id == payload["sid"],
                         AuthSessionORM.owner_id == payload["sub"]).values(revoked=True))
 
 
 def get_current_user_from_token(token: str) -> UserProfile:
     user_id = _verify_token(token)
-    with SessionLocal() as session:
+    with database.SessionLocal() as session:
         row = session.get(UserORM, user_id)
         if row is None:
             raise HTTPException(401, "用户不存在")

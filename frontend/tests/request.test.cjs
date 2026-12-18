@@ -30,6 +30,7 @@ function client(transport, { failRefreshStorage = false } = {}) {
     ...store,
     API_CONFIG: { baseURL: 'https://api.fixture/api', timeout: 100, uploadTimeout: 100 },
     assertNetworkAvailable() {},
+    setTimeout: callback => { queueMicrotask(callback); return 0 },
     uni: {
       request: options => transport('request', options),
       uploadFile: options => transport('upload', options),

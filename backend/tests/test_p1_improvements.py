@@ -45,9 +45,10 @@ def test_redis_rate_limiter_exceeds_limit():
 def test_redis_fallback_to_database():
     """测试 Redis 不可用时降级到数据库"""
     from app.core.redis_rate_limit import RedisRateLimiter
+    from redis.exceptions import RedisError
     
     with patch('app.core.redis_rate_limit.Redis') as MockRedis:
-        MockRedis.from_url.side_effect = Exception("Redis unavailable")
+        MockRedis.from_url.side_effect = RedisError("Redis unavailable")
         
         # 应该捕获异常并设置 redis=None
         limiter = RedisRateLimiter("redis://localhost:6379/0")
@@ -72,19 +73,22 @@ def test_admin_leaflet_review_approve(member_api_db):
     with SessionLocal.begin() as session:
         session.add(DrugLeafletORM(
             id=leaflet_id,
-            medicine_name="测试药品",
+            generic_name="测试药品",
             manufacturer="测试厂家",
             approval_number="国药准字H12345678",
-            status="pending_review",
+            source_url="https://example.test/leaflet",
+            raw_file_path="/tmp/leaflet.pdf",
+            content_hash="a" * 64,
             confirmed_by="user_123",
             confirmed_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            status="pending_review",
             index_status="pending",
         ))
     
     # 管理员批准
     admin_user = UserProfile(id="admin_123", nickname="管理员", openid="admin_openid", avatarUrl="")
     
-    with patch('app.services.ai.vector_service.index_leaflet'):
+    with patch('app.services.ai.vector_service.upsert_documents'):
         result = review_leaflet(
             leaflet_id,
             LeafletReviewRequest(action="approve", review_note="内容准确"),
@@ -113,9 +117,12 @@ def test_admin_leaflet_review_reject(member_api_db):
     with SessionLocal.begin() as session:
         session.add(DrugLeafletORM(
             id=leaflet_id,
-            medicine_name="测试药品2",
+            generic_name="测试药品2",
             manufacturer="测试厂家",
             approval_number="国药准字H87654321",
+            source_url="https://example.test/leaflet2",
+            raw_file_path="/tmp/leaflet2.pdf",
+            content_hash="b" * 64,
             status="pending_review",
             confirmed_by="user_456",
             confirmed_at=datetime.now(timezone.utc).replace(tzinfo=None),

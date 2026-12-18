@@ -12,7 +12,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from app.core.config import settings
 from app.db.models import DrugLeafletORM, DrugLeafletSectionORM
-from app.db.session import SessionLocal
+from app.db import session as database
 from app.schemas.models import (
     LeafletCandidate,
     LeafletDiscoverRequest,
@@ -132,7 +132,7 @@ def _store_leaflet(
     if not raw_path.exists():
         raw_path.write_bytes(downloaded.content)
 
-    with SessionLocal() as session:
+    with database.SessionLocal() as session:
         existing = session.query(DrugLeafletORM).filter_by(content_hash=content_hash).first()
         if existing:
             sections = session.query(DrugLeafletSectionORM).filter_by(leaflet_id=existing.id).order_by(DrugLeafletSectionORM.section_order).all()
@@ -467,7 +467,7 @@ def confirm_official_leaflet_source(
 
 
 def list_leaflets(status: str = "approved") -> list[LeafletImportResponse]:
-    with SessionLocal() as session:
+    with database.SessionLocal() as session:
         leaflets = session.query(DrugLeafletORM).filter_by(status=status).order_by(DrugLeafletORM.fetched_at.desc()).all()
         result: list[LeafletImportResponse] = []
         for leaflet in leaflets:
@@ -482,7 +482,7 @@ def list_review_queue() -> list[LeafletImportResponse]:
 
 def approved_chunks() -> list[LeafletChunk]:
     chunks: list[LeafletChunk] = []
-    with SessionLocal() as session:
+    with database.SessionLocal() as session:
         leaflets = session.query(DrugLeafletORM).filter_by(status="approved").all()
         for leaflet in leaflets:
             sections = (
@@ -516,10 +516,12 @@ def approved_chunks() -> list[LeafletChunk]:
 
 
 def approve_leaflet(leaflet_id: str, reviewer_id: str, review_note: str = "") -> LeafletImportResponse | None:
-    with SessionLocal() as session:
+    with database.SessionLocal() as session:
         leaflet = session.get(DrugLeafletORM, leaflet_id)
         if leaflet is None:
             return None
+        if leaflet.status != "pending_review":
+            raise ValueError(f"当前状态 {leaflet.status} 不可审核")
         sections = session.query(DrugLeafletSectionORM).filter_by(leaflet_id=leaflet.id).order_by(DrugLeafletSectionORM.section_order).all()
         if not leaflet.confirmed_by or leaflet.confirmed_at is None:
             raise ValueError("该内容尚未完成用户确认，请重新发现并确认")
