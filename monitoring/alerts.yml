@@ -1,0 +1,31 @@
+groups:
+  - name: health-assistant
+    rules:
+      - alert: HealthApiUnavailable
+        expr: up{job="health-api"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Health API metrics cannot be scraped
+      - alert: HealthApiServerErrors
+        expr: sum(rate(health_http_requests_total{job="health-api",status=~"5.."}[5m])) / clamp_min(sum(rate(health_http_requests_total{job="health-api"}[5m])), 0.001) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: More than five percent of API responses are server errors
+      - alert: HealthOcrQueueWaiting
+        expr: health_ocr_oldest_queued_seconds{job="health-api"} > 900
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: OCR jobs have remained queued for fifteen minutes
+      - alert: HealthNotificationOutcomeUnknown
+        expr: health_notifications_recent_unknown{job="health-api"} > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Notification outcomes require manual inspection, not automatic resend

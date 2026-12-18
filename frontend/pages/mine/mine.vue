@@ -79,7 +79,8 @@ export default {
       medicineCount: 0,
       riskCount: 0,
       menus: [
-        { title: '个人健康信息', desc: '身高体重、病史、过敏史与 AI 个性化依据', icon: '/static/icons/profile.png', theme: 'green', route: '/pages-sub/healthInfo/healthInfo' },
+        { title: '家庭档案', desc: '管理本人、孩子和其他家庭成员；切换后分别查看资料', icon: '/static/icons/profile.png', theme: 'green', route: '/pages-sub/family_members/family_members' },
+        { title: '个人健康信息', desc: '身高体重、病史、过敏史与 AI 个性化依据', icon: '/static/icons/profile.png', theme: 'green', route: '/pages-sub/health_info/health_info' },
         { title: '档案智能识别', desc: '识别体检报告、诊断证明和化验单', icon: '/static/icons/report.png', theme: 'blue', route: '/pages-sub/ocr_scan/ocr_scan' },
         { title: '药品录入管理', desc: '拍照识别并维护药箱库存', icon: '/static/icons/pill.png', theme: 'green', route: '/pages-sub/ocr_scan/ocr_scan?mode=medicine' },
         { title: 'AI 健康问答', desc: '询问报告指标、用药注意和复诊建议', icon: '/static/icons/sparkle.png', theme: 'purple', route: '/pages-sub/ai_chat/ai_chat' },
@@ -155,7 +156,7 @@ export default {
         uni.showToast({ title: error.message || '退出失败', icon: 'none' })
       }
     },
-    goHealthInfo() { smoothNavigateTo('/pages-sub/healthInfo/healthInfo') },
+    goHealthInfo() { smoothNavigateTo('/pages-sub/health_info/health_info') },
     goOcrScan() { smoothNavigateTo('/pages-sub/ocr_scan/ocr_scan') },
     goMedicineForm() { smoothNavigateTo('/pages-sub/ocr_scan/ocr_scan?mode=medicine') },
     goAiChat() { smoothNavigateTo('/pages-sub/ai_chat/ai_chat') },
@@ -186,4 +187,33 @@ export default {
 .completion-row { display: flex; align-items: center; gap: 18rpx; margin: 34rpx 0 40rpx; padding: 24rpx; border-radius: 20rpx; background: #FFF9ED; border: 1rpx solid #F2E0B6; }.completion-icon { width: 62rpx; height: 62rpx; display: flex; align-items: center; justify-content: center; border-radius: 16rpx; background: #F7D783; }.completion-icon image { width: 36rpx; height: 36rpx; }.completion-copy { flex: 1; min-width: 0; }.completion-title { display: block; color: #493B20; font-size: 27rpx; font-weight: 700; }.completion-desc { display: block; margin-top: 7rpx; color: #8D7B54; font-size: 21rpx; line-height: 1.4; }.completion-action { color: #A36C1F; font-size: 23rpx; font-weight: 700; }.completion-action text { margin-left: 5rpx; font-size: 32rpx; font-weight: 400; }
 .menu-heading { margin-bottom: 18rpx; }.menu-list { border-radius: 22rpx; background: #FFFFFF; border: 1rpx solid #DDE7E1; overflow: hidden; box-shadow: 0 10rpx 24rpx rgba(31, 72, 55, 0.05); }.menu-item { display: flex; align-items: center; gap: 20rpx; padding: 24rpx; border-bottom: 1rpx solid #E8F1ED; }.menu-item:last-child { border-bottom: none; }
 .menu-icon-wrap { width: 76rpx; height: 76rpx; border-radius: 16rpx; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }.menu-icon-wrap.green { background: #E1F3ED; }.menu-icon-wrap.blue { background: #E8F3F6; }.menu-icon-wrap.purple { background: #F0ECFA; }.menu-icon-wrap.amber { background: #FFF0DF; }.menu-icon-wrap.gray { background: #EEF2F0; }.menu-icon { width: 40rpx; height: 40rpx; }.menu-emoji { font-size: 36rpx; }.menu-body { flex: 1; min-width: 0; }.menu-title { display: block; font-size: 30rpx; color: #17231F; font-weight: 700; }.menu-desc { display: block; margin-top: 10rpx; font-size: 24rpx; line-height: 1.5; color: #71817A; }.arrow { width: 24rpx; height: 24rpx; opacity: 0.5; }
+
+.page-container { background: #F7F8F4; }
+.custom-nav { background: rgba(247, 248, 244, 0.94); border-color: #E6E8DF; }
+.nav-title, .section-title, .menu-title { color: #173F35; }
+.page-content { padding-left: 28rpx; padding-right: 28rpx; }
+.profile-hero { background: linear-gradient(145deg, #173F35 0%, #28634F 100%); border-radius: 30rpx; box-shadow: 0 18rpx 38rpx rgba(23, 63, 53, 0.17); }
+.hero-kicker { color: #A6D8C2; }
+.hero-status { background: rgba(221, 250, 235, 0.14); color: #D1F0E0; }
+.profile-mark { color: #8BE0CA; border-color: rgba(139, 224, 202, 0.65); }
+.hero-bottom { color: #E4F1EB; }
+.hero-bottom text:last-child { color: #B9D9CA; }
+.progress-value { background: #65D1B7; }
+.stats-strip, .menu-list { border-color: #EBECE6; box-shadow: 0 8rpx 22rpx rgba(24, 57, 47, 0.045); }
+.stat-value { color: #1E7765; }
+.section-eyebrow { color: #4EAA91; }
+.shortcut-card { border-radius: 22rpx; }
+.shortcut-report { background: #EAF5EF; border-color: #D7E9DE; }
+.shortcut-medicine { background: #F8F2E5; border-color: #EEE4CD; }
+.shortcut-ai { background: #EDF4F3; border-color: #DCEAE7; }
+.completion-row { background: #F8F2E5; border-color: #EEE4CD; border-radius: 22rpx; }
+.completion-icon { background: #F0D99F; }
+.completion-title { color: #493B20; }
+.completion-desc { color: #806F4C; }
+.completion-action { color: #89611F; }
+.menu-list { border-radius: 24rpx; }
+.menu-item { border-color: #ECEDE7; }
+.menu-icon-wrap.green { background: #E7F2EA; }
+.menu-icon-wrap.blue { background: #EDF4F3; }
+.menu-icon-wrap.purple { background: #F0EFF6; }
 </style>

@@ -20,6 +20,10 @@ def _profile_to_schema(row: HealthProfileORM) -> HealthProfile:
         allergy=row.allergy,
         disease=row.disease,
         familyHistory=row.family_history,
+        member_id=row.member_id,
+        allergy_status=row.allergy_status, disease_status=row.disease_status,
+        family_history_status=row.family_history_status, age_years=row.age_years,
+        height_cm=row.height_cm, weight_kg=row.weight_kg,
     )
 
 
@@ -82,7 +86,8 @@ class HealthRepository:
 
     @staticmethod
     def profile_id(owner_id: str) -> str:
-        return f"profile_{sha256(owner_id.encode('utf-8')).hexdigest()[:24]}"
+        from app.db.member_scope import session_scope_key
+        return f"profile_{sha256(session_scope_key(owner_id).encode('utf-8')).hexdigest()[:24]}"
 
     def get_profile(self, owner_id: str) -> HealthProfile:
         row = self.session.scalar(select(HealthProfileORM).where(HealthProfileORM.owner_id == owner_id))
@@ -90,6 +95,8 @@ class HealthRepository:
 
     def save_profile(self, payload: HealthProfile, owner_id: str) -> HealthProfile:
         row = self.session.scalar(select(HealthProfileORM).where(HealthProfileORM.owner_id == owner_id))
+        previous = {field: getattr(row, field) for field in (
+            'age', 'height', 'weight', 'age_years', 'height_cm', 'weight_kg')} if row is not None else {}
         if row is None:
             row = HealthProfileORM(id=self.profile_id(owner_id), owner_id=owner_id)
             self.session.add(row)
@@ -101,13 +108,32 @@ class HealthRepository:
         row.allergy = payload.allergy.strip()
         row.disease = payload.disease.strip()
         row.family_history = payload.family_history.strip()
+        row._explicit_measurements = set()
+        for source, field in (('age', 'age_years'), ('height', 'height_cm'), ('weight', 'weight_kg')):
+            if field in payload.model_fields_set:
+                value = getattr(payload, field)
+                legacy_changed = source in payload.model_fields_set and previous and getattr(payload, source) != previous[source]
+                echoed_projection = previous and value == previous[field]
+                if not (legacy_changed and echoed_projection):
+                    setattr(row, field, value)
+                    row._explicit_measurements.add(field)
+        from app.db.value_types import history_status
+        for field in ('allergy', 'disease', 'family_history'):
+            state_field = field + '_status'
+            selected = getattr(payload, state_field) if state_field in payload.model_fields_set else history_status(getattr(payload, field))
+            if selected == 'known' and history_status(getattr(payload, field)) != 'known':
+                raise ValueError('已知病史必须填写具体内容')
+            if selected == 'none' and history_status(getattr(payload, field)) == 'known':
+                raise ValueError('明确否认状态与病史内容冲突')
+            setattr(row, state_field, selected)
+        row._explicit_history_states = True
         self.session.commit()
         return _profile_to_schema(row)
 
     def list_records(self, owner_id: str) -> list[dict]:
         rows = self.session.scalars(
             select(MedicalRecordORM).where(MedicalRecordORM.owner_id == owner_id)
-            .order_by(MedicalRecordORM.date.desc(), MedicalRecordORM.id.desc())
+            .order_by(MedicalRecordORM.record_date.desc(), MedicalRecordORM.id.desc())
         ).all()
         record_ids = [row.id for row in rows]
         item_rows = self.session.scalars(
@@ -135,7 +161,7 @@ class HealthRepository:
             for row in rows
         ]
 
-    def create_record(self, payload: MedicalRecord, owner_id: str) -> MedicalRecord:
+    def create_record(self, payload: MedicalRecord, owner_id: str, *, commit: bool = True) -> MedicalRecord:
         record = payload.model_copy(
             update={"id": payload.id or f"record_{datetime.now().strftime('%Y%m%d%H%M%S%f')}", "owner_id": owner_id}
         )
@@ -162,7 +188,10 @@ class HealthRepository:
                     status=item.status,
                 )
             )
-        self.session.commit()
+        if commit:
+            self.session.commit()
+        else:
+            self.session.flush()
         return _record_to_schema(row, list(self.session.scalars(
             select(MedicalRecordItemORM).where(MedicalRecordItemORM.record_id == record.id)
         ).all()))

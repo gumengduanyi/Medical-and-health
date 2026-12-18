@@ -1,6 +1,6 @@
 import { API_ENDPOINTS, IS_DEVELOPMENT } from '@/config/api.config.js'
 import { request } from '@/services/request.js'
-import { clearAuthSession, setAuthSession, setCurrentUser } from '@/store/user.js'
+import { clearAuthSession, getAuthSessionRevision, setAuthSession, setCurrentUser } from '@/store/user.js'
 
 export function loginWithWechat(extraData = {}) {
   return new Promise((resolve, reject) => {
@@ -15,9 +15,9 @@ export function loginWithWechat(extraData = {}) {
             useAuth: false,
             loadingText: '登录中'
           })
-          const token = response.token || response.access_token
+          const token = response.token || response.accessToken || response.access_token
           if (!token || !response.user) throw new Error('登录响应缺少用户信息或凭证')
-          setAuthSession({ token, user: response.user })
+          setAuthSession({ token, refreshToken: response.refreshToken || response.refresh_token || '', user: response.user })
           resolve(response)
         } catch (error) {
           reject(error)
@@ -39,10 +39,11 @@ export async function loginWithTestAccount() {
     useAuth: false,
     loadingText: '登录中'
   })
-  if (response.user?.id !== 'user_2d18df539da0b7e5cc043855' || !(response.token || response.access_token)) {
+  if (response.user?.id !== 'user_2d18df539da0b7e5cc043855' || !(response.token || response.accessToken || response.access_token)) {
     throw new Error('测试账号身份验证失败')
   }
-  setAuthSession({ token: response.token || response.access_token, user: response.user })
+  setAuthSession({ token: response.token || response.accessToken || response.access_token,
+    refreshToken: response.refreshToken || response.refresh_token || '', user: response.user })
   return response
 }
 
@@ -53,9 +54,10 @@ export async function fetchCurrentUser() {
 }
 
 export async function logout() {
+  const revision = getAuthSessionRevision()
   try {
     await request({ url: API_ENDPOINTS.auth.logout, method: 'POST' })
   } finally {
-    clearAuthSession()
+    if (revision === getAuthSessionRevision()) clearAuthSession()
   }
 }

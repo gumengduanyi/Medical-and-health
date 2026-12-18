@@ -1,0 +1,22 @@
+# Copy to settings.yml and configure a private server.secret_key before deployment.
+use_default_settings:
+  engines:
+    keep_only:
+      - sogou
+      - 360search
+      - quark
+
+search:
+  default_lang: zh-CN
+  formats: [html, json]
+
+engines:
+  - name: sogou
+    disabled: false
+    timeout: 3.0
+  - name: 360search
+    disabled: false
+    timeout: 3.0
+  - name: quark
+    disabled: false
+    timeout: 3.0

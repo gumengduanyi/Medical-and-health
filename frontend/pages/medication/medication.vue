@@ -80,6 +80,7 @@
     <view v-if="inspectionError" class="section-card">{{ inspectionError }}<button @click="loadMedicines">重试核查</button></view>
     <view class="medicine-card" v-for="item in filteredMedicines" :key="item.id">
       <view class="med-body">
+        <MedicinePhoto :src="item.imagePath || item.image_path || ''" />
         <view class="med-title-row"><text class="med-name">{{ item.name }}</text><text class="stock-tag">{{ stockLabel(item) }}</text></view>
         <text class="med-desc">{{ item.specification || item.dose || '规格／用法用量未填写' }}</text>
         <text class="expire-date">有效期至：{{ item.expire || '未填写，待核对' }}</text>
@@ -101,12 +102,13 @@
 
 <script>
 import FloatingAction from '@/components/FloatingAction/FloatingAction.vue'
+import MedicinePhoto from '@/components/MedicinePhoto.vue'
 import { smoothNavigateTo } from '@/utils/router.js'
 import { inspectCabinet } from '@/services/modules/workflow.service.js'
 import { getMedicines, searchMedicineKnowledge } from '@/services/modules/medicine.service.js'
 
 export default {
-  components: { FloatingAction },
+  components: { FloatingAction, MedicinePhoto },
   onShow() {
     this.loadMedicines()
   },
@@ -273,4 +275,22 @@ export default {
 .med-actions { display: flex; gap: 16rpx; margin-top: 24rpx; }
 .med-action { flex: 1; height: 68rpx; line-height: 68rpx; border-radius: 14rpx; border: none; background: #F4F7F5; color: #50605A; font-size: 24rpx; border: 1rpx solid #DDE7E1; }
 .med-action.primary { background: #E1F3ED; color: #0E9F8E; font-weight: 700; border-color: #BFE3D6; }
+
+.page-container { background: #F7F8F4; }
+.custom-nav { background: rgba(247, 248, 244, 0.94); border-color: #E6E8DF; }
+.nav-title, .section-title, .med-name { color: #173F35; }
+.page-content { padding-left: 28rpx; padding-right: 28rpx; }
+.cabinet-summary { padding: 30rpx 22rpx; border-color: #EBECE6; border-radius: 24rpx; box-shadow: 0 8rpx 22rpx rgba(24, 57, 47, 0.045); }
+.risk-count { color: #C47A30; }
+.risk-summary { border-left-color: #D89B45; background: #FBF2E2; color: #765728; border-radius: 0 18rpx 18rpx 0; }
+.search-box { border-color: #E8E9E2; border-radius: 999rpx; box-shadow: none; }
+.entry-card, .section-card, .medicine-card { border-color: #EBECE6; box-shadow: 0 8rpx 22rpx rgba(24, 57, 47, 0.045); }
+.entry-card.primary { background: #EAF5EF; border-color: #D7E9DE; }
+.entry-title { color: #173F35; }
+.section-card, .medicine-card { border-radius: 24rpx; }
+.medicine-photo { margin: 0 0 18rpx; }
+.medicine-photo .photo { height: 150rpx; background: #F8F9F5; }
+.stock-tag.green { color: #347C63; background: #E7F2EA; }
+.stock-tag.amber { color: #9A6922; background: #F9EBCF; }
+.med-action.primary { color: #FFFFFF; background: #1E7765; border-color: #1E7765; }
 </style>

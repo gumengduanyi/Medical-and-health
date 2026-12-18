@@ -4,12 +4,13 @@ import signal
 import threading
 
 from app.core.config import settings
+from app.core.observability import configure_logging
 from app.db.session import init_db
-from app.services.notification_service import configuration_diagnostics, run_once
+from app.services.notifications.notification_service import configuration_diagnostics, run_once
 
 
 def main():
-    logging.basicConfig(level=logging.INFO)
+    configure_logging()
     stop = threading.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())

@@ -6,6 +6,7 @@
     <template v-else-if="medicine">
       <view class="card">
         <text class="title">{{ medicine.name }}</text>
+        <MedicinePhoto :src="medicine.imagePath || medicine.image_path || ''" />
         <text>用法用量：{{ medicine.dose || '未填写' }}</text>
         <text>规格：{{ medicine.specification || '未填写' }}</text>
         <text>生产厂家：{{ medicine.manufacturer || '未填写' }}</text>
@@ -59,16 +60,12 @@
           <text selectable>{{ item.content }}</text>
           <text selectable>来源：{{ item.source_url }}</text>
         </view>
-        <button :disabled="discovering || importing" @click="discover">{{ discovering ? '查找中…' : '查找百科候选资料' }}</button>
-        <view v-if="candidate" class="excerpt">
-          <text>{{ candidate.title }}</text>
-          <text>状态：{{ candidateStatus }}</text>
-          <text>{{ candidate.reason }}</text>
-          <text selectable>来源：{{ candidate.source_url || '未获得来源' }}</text>
-          <text selectable>身份核对：{{ candidateIdentity }}</text>
-          <text v-for="(content, title) in candidate.sections || {}" :key="title">{{ title }}：{{ content }}</text>
-          <text>请核对名称、厂家、规格、批准文号及来源。身份信息缺失或不匹配时不得作为本药依据。</text>
-          <button v-if="candidate.status === 'candidate'" :disabled="importing" @click="importCandidate">{{ importing ? '提交中…' : '核对后提交人工审核' }}</button>
+        <button :disabled="discovering" @click="discover">{{ discovering ? '查找中…' : '查找说明书来源' }}</button>
+        <text v-if="sourceMessage">{{ sourceMessage }}</text>
+        <view v-for="link in sourceLinks" :key="link.url" class="excerpt">
+          <text>{{ link.title }}</text>
+          <text selectable>{{ link.url }}</text>
+          <button @click="openLeafletSource(link.url)">复制来源链接核对</button>
         </view>
       </view>
     </template>
@@ -77,8 +74,9 @@
 
 <script>
 import { getMedicine, removeMedicine } from '@/services/modules/medicine.service.js'
+import MedicinePhoto from '@/components/MedicinePhoto.vue'
 import { inspectCabinet } from '@/services/modules/workflow.service.js'
-import { discoverLeaflet, importBaikeLeaflet } from '@/services/modules/leaflet.service.js'
+import { discoverLeaflet } from '@/services/modules/leaflet.service.js'
 import { safeNavigateBack, smoothNavigateTo } from '@/utils/router.js'
 import { getMovements, moveStock, undoMovement, createPlan, getMatchedLeaflets, operationId } from '@/services/modules/cabinet.service.js'
 
@@ -87,8 +85,9 @@ function confirm(title, content) {
 }
 
 export default {
+  components: { MedicinePhoto },
   data() {
-    return { id: '', medicine: null, loading: false, error: '', busy: false, quantity: '', findings: [], inspectionError: '', knowledge: [], knowledgeMessage: '', knowledgeLoading: false, discovering: false, importing: false, candidate: null,
+    return { id: '', medicine: null, loading: false, error: '', busy: false, quantity: '', findings: [], inspectionError: '', knowledge: [], knowledgeMessage: '', knowledgeLoading: false, discovering: false, sourceLinks: [], sourceMessage: '',
       movements: [], movementError: '', movementKind: 'consume', movementQuantity: '', explicitBatch: false, movementKey: '', restockKey: '', undoKeys: {},
       movementOptions: [{ value: 'consume', label: '服用扣减（非计划打卡）' }, { value: 'discard', label: '丢弃当前批次' }, { value: 'stocktake', label: '盘点当前批次' }],
       planTimes: '', planQuantity: '', planStart: '', planEnd: '' }
@@ -97,11 +96,7 @@ export default {
   onShow() { this.load() },
   computed: {
     movementLabel() { return this.movementOptions.find(item => item.value === this.movementKind).label },
-    verifiedStock() { return !!(this.medicine?.stock_verified && this.medicine?.stock_unit) },
-    candidateIdentity() { return this.candidate?.identity_match ? JSON.stringify(this.candidate.identity_match) : '请以包装身份信息人工核对' },
-    candidateStatus() {
-      return { candidate: '候选，未经审核', pending_review: '已提交，等待人工审核', manual_required: '需人工处理', blocked: '访问受限', not_found: '未找到' }[this.candidate?.status] || this.candidate?.status || '未知'
-    }
+    verifiedStock() { return !!(this.medicine?.stock_verified && this.medicine?.stock_unit) }
   },
   methods: {
     goBack() { safeNavigateBack('/pages/medication/medication') },
@@ -223,24 +218,19 @@ export default {
       return { generic_name: m.name, manufacturer: m.manufacturer || '', specification: m.specification || '', approval_number: m.approval_number || '' }
     },
     async discover() {
-      if (this.discovering || this.importing) return
+      if (this.discovering) return
       this.discovering = true
-      this.candidate = null
+      this.sourceLinks = []
+      this.sourceMessage = ''
       try {
         const result = await discoverLeaflet(this.identity())
-        this.candidate = result.candidates?.[0] || { status: 'not_found', reason: '未找到候选资料，请人工核对正式说明书。' }
-      } catch (error) { this.candidate = { status: 'manual_required', reason: error?.message || '查找失败，请重试或人工处理' } }
+        this.sourceLinks = result.source_links || []
+        this.sourceMessage = this.sourceLinks.length ? '来源链接尚未导入，请核对完整产品身份和原文。' : '未找到可核对来源，请人工核对正式说明书。'
+      } catch (error) { this.sourceMessage = error?.message || '查找失败，请重试或人工处理' }
       finally { this.discovering = false }
     },
-    async importCandidate() {
-      if (this.importing || this.candidate?.status !== 'candidate') return
-      this.importing = true
-      try {
-        if (!await confirm('提交人工审核', '确认已核对候选来源和药品身份？百科资料仅作辅助；提交后仍需管理员审核，审核前不进入 RAG。')) return
-        await importBaikeLeaflet({ ...this.identity(), candidate_id: this.candidate.candidate_id, content_hash: this.candidate.content_hash, confirmed: true })
-        this.candidate = { ...this.candidate, status: 'pending_review', reason: '已提交审核，尚未进入知识库；不要据此自行用药。' }
-      } catch (error) { uni.showToast({ title: error?.message || '提交失败，请重新查找候选', icon: 'none' }) }
-      finally { this.importing = false }
+    openLeafletSource(url) {
+      uni.setClipboardData({ data: url, success: () => uni.showToast({ title: '来源链接已复制，请核对原文', icon: 'none' }) })
     }
   }
 }

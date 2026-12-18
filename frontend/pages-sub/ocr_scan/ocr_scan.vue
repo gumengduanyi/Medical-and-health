@@ -140,6 +140,7 @@
           </view>
           <text class="medicine-scan-hint">{{ scanDesc }}</text>
           <text v-if="scanMessage" class="medicine-scan-hint">{{ scanMessage }}</text>
+          <ocr-region-candidates :regions="localRecognition" />
           <view v-if="scanImagePath" class="image-grid">
             <view class="image-item">
               <image class="image-thumb" :src="scanImagePath" mode="aspectFill" @click="previewScanImage" />
@@ -189,6 +190,7 @@
           <text v-if="batchOf" class="form-hint">新批次不会覆盖当前批次；请填写对应有效期和库存。</text>
           <view class="medicine-form-item"><text class="medicine-form-label">药品名称</text><input v-model="medicine.name" placeholder="如：阿司匹林肠溶片" /></view>
           <view class="medicine-form-item"><text class="medicine-form-label">个人用药用法（按医嘱）</text><input v-model="medicine.dose" placeholder="如：0.1g × 1片，饭后" /></view>
+          <leaflet-usage-fallback :personal-dose="medicine.dose" :usage="leafletUsageFallback" :loading="leafletUsageLoading" :error="leafletUsageError" @retry="lookupLeafletUsage" />
           <view class="medicine-form-item"><text class="medicine-form-label">库存数量和单位（非百分比）</text><view class="stock-input-row"><input v-model="medicine.stock" type="number" placeholder="实际数量，如：20" /><picker class="stock-unit-picker" :range="stockUnitOptions" @change="selectStockUnit"><view :class="{ 'stock-unit-placeholder': !medicine.stock_unit }">{{ medicine.stock_unit || '选择单位' }} <text class="stock-unit-arrow">▾</text></view></picker></view></view>
           <view class="medicine-form-item"><text class="medicine-form-label">规格</text><input v-model="medicine.specification" placeholder="按包装填写" /></view>
           <view class="medicine-form-item"><text class="medicine-form-label">生产厂家</text><input v-model="medicine.manufacturer" placeholder="按包装填写" /></view>
@@ -199,16 +201,8 @@
 
         <view class="form-card leaflet-card">
           <text class="section-title">说明书资料（可选）</text>
-          <text class="form-hint">可查找候选资料或手动填写。编辑内容会保存为待审核草稿；说明书用法用量不等于个人医嘱。</text>
-          <button class="leaflet-lookup" :disabled="leafletLoading || !medicine.name.trim()" @click="findLeaflet">{{ leafletLoading ? '查找中…' : '按药品名称查找说明书' }}</button>
-          <view v-if="availableLeafletCandidates.length" class="leaflet-options">
-            <text class="form-hint">请选择并核对候选词条；百科内容不是正式说明书。</text>
-            <view v-for="(candidate, index) in availableLeafletCandidates" :key="candidate.source_url + index" class="leaflet-option" :class="{ selected: leafletCandidateIndex === index }" @click="selectLeafletCandidate(index)">
-              <text>{{ candidate.title || '未知词条' }} · {{ candidate.status === 'candidate' ? '待审核候选' : candidate.status === 'identity_unverified' ? '身份待核对' : '不可读取' }}</text>
-              <text class="form-hint">{{ candidate.reason }}</text>
-              <text selectable class="form-hint">{{ candidate.source_url }}</text>
-            </view>
-          </view>
+          <text class="form-hint">OCR 后自动按药名、规格和厂家查找并读取来源；身份匹配且个人用法为空时显示参考用法，不写入个人医嘱或服药计划。下方手动填写的资料保存后仍需审核。</text>
+          <button class="leaflet-lookup" :disabled="leafletLoading || !medicine.name.trim()" @click="findLeaflet">{{ leafletLoading ? '查找中…' : '按药名、规格和厂家查找说明书来源' }}</button>
           <view v-if="leafletSourceLinks.length" class="leaflet-options">
             <text class="form-hint">以下为可能相关的企业或监管来源，请打开核对具体剂型和规格；不会自动导入内容。</text>
             <view v-for="link in leafletSourceLinks" :key="link.url" class="leaflet-option" @click="openLeafletSource(link.url)">
@@ -216,14 +210,9 @@
               <text selectable class="form-hint">{{ link.url }}</text>
             </view>
           </view>
-          <view v-if="leafletCandidate && leafletCandidate.status === 'candidate'" class="leaflet-source">
-            <text>{{ leafletStatusLabel }}</text>
-            <text>{{ leafletCandidate.reason }}</text>
-            <text selectable>来源：{{ leafletCandidate.source_url || '用户填写' }}</text>
-          </view>
           <view v-for="sectionName in leafletSectionNames" :key="sectionName" class="medicine-form-item leaflet-item">
             <text class="medicine-form-label">{{ sectionName }}</text>
-            <textarea v-model="leafletSections[sectionName]" class="leaflet-textarea" maxlength="20000" auto-height :placeholder="'候选内容可编辑，也可自行补充' + sectionName" />
+            <textarea v-model="leafletSections[sectionName]" class="leaflet-textarea" maxlength="20000" auto-height :placeholder="'请核对来源后手动填写' + sectionName" />
           </view>
         </view>
         <view class="notice-box medicine-safety-note">保存前核对药品身份和库存数量；旧百分比库存不能换算为实际数量。系统仅核查库存、有效期与身份资料，不执行医学风险评估。</view>
@@ -243,12 +232,14 @@
 
 <script>
 import { verifyFields } from '@/services/modules/workflow.service.js'
-import { API_CONFIG } from '@/config/api.config.js'
-import { scanMedicine, scanReport } from '@/services/modules/ocr.service.js'
+import OcrRegionCandidates from '@/components/OcrRegionCandidates.vue'
+import LeafletUsageFallback from '@/components/LeafletUsageFallback.vue'
+import leafletUsage from '@/mixins/leafletUsage.js'
+import reportAttachments from '@/mixins/reportAttachments.js'
+import { hasPendingOcr, resumePendingOcr, scanMedicine, scanReport } from '@/services/modules/ocr.service.js'
 import { submitReport as submitReportApi } from '@/services/modules/health.service.js'
-import { uploadPhoto, uploadReportFile } from '@/services/modules/upload.service.js'
 import { createMedicine, getMedicine, updateMedicine, createMedicineBatch } from '@/services/modules/medicine.service.js'
-import { discoverLeaflet, importBaikeLeaflet, saveLeafletDraft } from '@/services/modules/leaflet.service.js'
+import { discoverLeaflet, saveLeafletDraft } from '@/services/modules/leaflet.service.js'
 
 const CATEGORIES = ['体检报告', '门诊报告', '住院报告', '急诊报告', '其他报告']
 
@@ -265,6 +256,8 @@ function nowParts() {
 }
 
 export default {
+  components: { OcrRegionCandidates, LeafletUsageFallback },
+  mixins: [leafletUsage, reportAttachments],
   props: {
     mode: { type: String, default: 'report' }
   },
@@ -279,12 +272,7 @@ export default {
       loadError: '',
       isSubmitting: false,
       leafletLoading: false,
-      leafletError: '',
-      leafletCandidate: null,
-      leafletCandidates: [],
       leafletSourceLinks: [],
-      leafletCandidateIndex: -1,
-      leafletLookupIdentity: null,
       leafletDraftSaved: false,
       leafletSectionNames: ['作用功效', '用法用量', '禁忌'],
       leafletSections: { 作用功效: '', 用法用量: '', 禁忌: '' },
@@ -296,6 +284,8 @@ export default {
       scanResult: null,
       rawFields: [],
       rawTexts: [],
+      localRecognition: [],
+      medicineReviewReason: '',
       scanImagePath: '',
       scanMessage: '',
       storedFile: '',
@@ -328,17 +318,31 @@ export default {
       this.form.entryDate = now.date
       this.form.entryTime = now.time
     }
+    if (!this.isMedicineMode || !this.medicineId && !this.batchOf) this.resumePendingOcr()
   },
   computed: {
     isMedicineMode() { return this.mode === 'medicine' || this.pageMode === 'medicine' },
     pageTitle() { return this.isMedicineMode ? (this.medicineId ? '编辑药品' : this.batchOf ? '新建药品批次' : '药箱智能录入') : '档案智能录入' },
-    pageDesc() { return this.isMedicineMode ? '拍摄药盒或说明书识别信息，也可直接填写药品和库存资料。' : '拍摄体检报告、诊断证明或化验单，识别后先核对再入库。' },
-    scanDesc() { return '建议拍摄完整药盒或说明书，确保药品名称、规格和有效期清晰可见。' },
-    leafletStatusLabel() { return '候选资料（未经审核）' },
-    availableLeafletCandidates() { return this.leafletCandidates.filter(candidate => candidate.status === 'candidate') }
+    pageDesc() { return this.isMedicineMode ? '识别药盒身份后自动查询说明书；药名、规格和厂家均匹配且个人用法为空时显示参考用法。请核对识别信息。' : '拍摄体检报告、诊断证明或化验单，识别后先核对再入库。' },
+    scanDesc() { return '请只拍摄一个药盒，尽量使药名、规格及厂家清晰可见；未识别的侧面信息可核对后手动补充。不使用裸片、货架或招牌照片。' }
   },
   methods: {
     goBack() { uni.navigateBack() },
+    async resumePendingOcr() {
+      if (!hasPendingOcr(this.sourceType)) return
+      uni.showLoading({ title: '恢复识别' })
+      try {
+        const result = await resumePendingOcr(this.sourceType)
+        if (!result) return
+        this.applyScanResult(result)
+        if (this.isMedicineMode) this.fillMedicineFromOcr(this.rawFields)
+        uni.showToast({ title: '识别完成', icon: 'success' })
+      } catch (error) {
+        uni.showToast({ title: error?.message || '恢复识别失败', icon: 'none' })
+      } finally {
+        uni.hideLoading()
+      }
+    },
     selectStockUnit(event) {
       const index = Number(event.detail.value)
       if (Number.isInteger(index) && index >= 0 && index < this.stockUnitOptions.length) {
@@ -375,11 +379,15 @@ export default {
       }
     },
     fillMedicineFromOcr(fields) {
+      this.resetLeafletUsage()
+      if (this.medicineReviewReason === 'multiple_medicine_names' || fields.some(field => field.reviewReason === 'multiple_medicine_names')) {
+        this.scanMessage = '检测到多个药品名称，未填入字段；请只拍摄一件药品并重新识别。'
+        return
+      }
       const labelMap = {
-        name: ['药品名称', '通用名称', '商品名称'], dose: ['用法用量', '用法', '用量'],
-        specification: ['规格'], expire: ['有效期', '有效期至'],
-        manufacturer: ['生产企业', '生产厂家', '上市许可持有人', '委托生产企业', '制造商'],
-        approval_number: ['批准文号'], batch_number: ['批号', '产品批号']
+        name: ['药品名称', '通用名称', '商品名称'],
+        specification: ['规格'],
+        manufacturer: ['生产企业', '生产厂家', '制造商', '委托生产企业']
       }
       for (const [key, labels] of Object.entries(labelMap)) {
         const value = fields.find(field => labels.includes(field.label))?.value || ''
@@ -387,32 +395,27 @@ export default {
       }
       this.medicine.imagePath = this.storedFile || this.medicine.imagePath || ''
       this.medicine.ocrOutputDir = this.outputDir || this.medicine.ocrOutputDir || ''
-      this.scanMessage = '识别信息已填入空白项，请核对并补全库存数量和单位。'
-      if (this.medicine.name.trim()) this.findLeaflet()
+      this.scanMessage = fields.some(field => labelMap.name.includes(field.label) && field.value)
+        ? '身份候选已填入空白项，正在自动查询说明书；请核对药盒信息。'
+        : '未能可靠提取药名，请单独拍摄药盒正面或手动填写。'
+      if (fields.some(field => labelMap.name.includes(field.label) && field.value)) return this.lookupLeafletUsage()
     },
     async findLeaflet() {
       const genericName = this.medicine.name.trim()
       if (!genericName || this.leafletLoading) return
+      this.resetLeafletUsage()
       this.leafletLoading = true
-      this.leafletError = ''
-      if (this.leafletCandidate) {
-        for (const name of this.leafletSectionNames) this.leafletSections[name] = ''
-      }
-      this.leafletCandidate = null
-      this.leafletCandidates = []
       this.leafletSourceLinks = []
-      this.leafletCandidateIndex = -1
-      this.leafletLookupIdentity = {
+      const identity = {
         generic_name: genericName,
         manufacturer: (this.medicine.manufacturer || '').trim(),
         specification: (this.medicine.specification || '').trim(),
         approval_number: (this.medicine.approval_number || '').trim()
       }
       try {
-        const result = await discoverLeaflet(this.leafletLookupIdentity)
-        this.leafletCandidates = (result.candidates || []).filter(candidate => candidate.status === 'candidate')
+        const result = await discoverLeaflet(identity)
         this.leafletSourceLinks = result.source_links || []
-        if (!this.leafletCandidates.length && !this.leafletSourceLinks.length) {
+        if (!this.leafletSourceLinks.length) {
           uni.showModal({ title: '查找失败', content: '未找到可核对的说明书资料，请检查药名、规格后重试。', showCancel: false })
         }
       } catch (error) {
@@ -424,15 +427,6 @@ export default {
     openLeafletSource(url) {
       uni.setClipboardData({ data: url, success: () => uni.showToast({ title: '链接已复制，请在浏览器核对', icon: 'none' }) })
     },
-    selectLeafletCandidate(index) {
-      const candidate = this.leafletCandidates[index]
-      if (!candidate) return
-      this.leafletCandidate = candidate
-      this.leafletCandidateIndex = index
-      for (const name of this.leafletSectionNames) {
-        this.leafletSections[name] = candidate.status === 'candidate' ? candidate.sections?.[name] || '' : ''
-      }
-    },
     async saveLeafletDraft() {
       const sections = Object.fromEntries(this.leafletSectionNames.map(name => [name, this.leafletSections[name].trim()]))
       const filledSections = Object.fromEntries(Object.entries(sections).filter(([, content]) => content))
@@ -443,22 +437,7 @@ export default {
         specification: (this.medicine.specification || '').trim(),
         approval_number: (this.medicine.approval_number || '').trim()
       }
-      const lookedUp = this.leafletCandidate?.status === 'candidate'
-        && this.leafletCandidate.candidate_id
-        && this.leafletCandidate.content_hash
-        && this.leafletLookupIdentity
-        && Object.keys(identity).every(key => identity[key] === this.leafletLookupIdentity[key])
-      if (lookedUp) {
-        await importBaikeLeaflet({
-          ...identity,
-          candidate_id: this.leafletCandidate.candidate_id,
-          content_hash: this.leafletCandidate.content_hash,
-          sections,
-          confirmed: true
-        })
-      } else {
-        await saveLeafletDraft({ ...identity, sections: filledSections })
-      }
+      await saveLeafletDraft({ ...identity, sections: filledSections })
       this.leafletDraftSaved = true
     },
     async saveMedicine() {
@@ -516,133 +495,6 @@ export default {
     onCategoryChange(event) {
       this.categoryIndex = Number(event.detail.value)
       this.sourceLabel = this.categories[this.categoryIndex]
-    },
-    pickImage(sourceType) {
-      uni.chooseImage({
-        count: sourceType === 'camera' ? 1 : 9,
-        sourceType: [sourceType],
-        success: (res) => this.handlePickedImages(res.tempFilePaths || []),
-        fail: (error) => {
-          if (/deny|permission/i.test((error && error.errMsg) || '')) {
-            uni.showToast({ title: '请在系统设置中开启权限', icon: 'none' })
-          }
-        }
-      })
-    },
-    async handlePickedImages(filePaths) {
-      for (const filePath of filePaths) {
-        await this.addImage(filePath)
-      }
-    },
-    async addImage(filePath) {
-      const item = {
-        key: `${Date.now()}_${Math.random().toString(16).slice(2)}`,
-        preview: filePath,
-        url: '',
-        uploading: true
-      }
-      this.images.push(item)
-      try {
-        const result = await uploadPhoto(filePath)
-        item.url = this.toFullUrl(result && result.url)
-      } catch (error) {
-        this.images = this.images.filter((image) => image.key !== item.key)
-        uni.showToast({ title: (error && error.message) || '图片上传失败', icon: 'none' })
-        return
-      } finally {
-        item.uploading = false
-      }
-      if (!this.scanResult) this.runReportScan(filePath)
-    },
-    previewImage(index) {
-      const urls = this.images.map((item) => item.preview)
-      uni.previewImage({ urls, current: urls[index] })
-    },
-    removeImage(index) {
-      this.images.splice(index, 1)
-    },
-    pickFile() {
-      // #ifdef MP-WEIXIN
-      wx.chooseMessageFile({
-        count: 1,
-        type: 'file',
-        success: (res) => {
-          const file = (res.tempFiles || [])[0]
-          if (file) this.addFile(file.path, file.name, file.size)
-        }
-      })
-      // #endif
-      // #ifndef MP-WEIXIN
-      uni.chooseFile({
-        count: 1,
-        success: (res) => {
-          const file = (res.tempFiles || [])[0]
-          const filePath = (res.tempFilePaths || [])[0]
-          if (file || filePath) this.addFile((file && file.path) || filePath, file && file.name, file && file.size)
-        },
-        fail: () => uni.showToast({ title: '当前环境暂不支持选择文件', icon: 'none' })
-      })
-      // #endif
-    },
-    async addFile(filePath, name, size) {
-      const item = {
-        key: `${Date.now()}_${Math.random().toString(16).slice(2)}`,
-        name: name || '报告文件',
-        size: size || 0,
-        sizeText: this.formatSize(size),
-        url: '',
-        uploading: true
-      }
-      this.files.push(item)
-      try {
-        const result = await uploadReportFile(filePath)
-        item.url = this.toFullUrl(result && result.url)
-      } catch (error) {
-        this.files = this.files.filter((file) => file.key !== item.key)
-        uni.showToast({ title: (error && error.message) || '文件上传失败', icon: 'none' })
-      } finally {
-        item.uploading = false
-      }
-    },
-    removeFile(index) {
-      this.files.splice(index, 1)
-    },
-    openFile(item) {
-      if (!item.url) {
-        uni.showToast({ title: '文件正在上传，请稍候', icon: 'none' })
-        return
-      }
-      // #ifdef H5
-      window.open(item.url)
-      // #endif
-      // #ifndef H5
-      uni.downloadFile({
-        url: item.url,
-        success: (res) => {
-          uni.openDocument({
-            filePath: res.tempFilePath,
-            showMenu: true,
-            fail: () => uni.showToast({ title: '暂不支持预览该文件', icon: 'none' })
-          })
-        },
-        fail: () => uni.showToast({ title: '文件下载失败', icon: 'none' })
-      })
-      // #endif
-    },
-    formatSize(size) {
-      if (!size) return '未知大小'
-      if (size < 1024) return `${size} B`
-      if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
-      return `${(size / 1024 / 1024).toFixed(1)} MB`
-    },
-    toFullUrl(url) {
-      if (!url) return ''
-      if (/^https?:\/\//.test(url)) return url
-      return `${API_CONFIG.baseURL.replace(/\/api$/, '')}${url}`
-    },
-    fileNameFromPath(filePath) {
-      const name = String(filePath || '').split('/').pop() || ''
-      return name.split('?')[0] || '图片'
     },
     async runReportScan(filePath) {
       uni.showLoading({ title: '识别中' })
@@ -713,11 +565,11 @@ export default {
           const filePath = res.tempFilePaths[0]
           if (!filePath) return
           this.scanImagePath = filePath
+          this.resetLeafletUsage()
           this.scanResult = null
-          this.leafletCandidate = null
-          this.leafletCandidates = []
+          this.localRecognition = []
+          this.medicineReviewReason = ''
           this.leafletSourceLinks = []
-          this.leafletCandidateIndex = -1
           uni.showLoading({ title: '识别中' })
           try {
             const result = type === 'medicine'
@@ -726,7 +578,9 @@ export default {
             this.applyScanResult(result)
             if (this.isMedicineMode) {
               this.fillMedicineFromOcr(this.rawFields)
-              uni.showToast({ title: '识别完成，请核对并补全库存', icon: 'success' })
+              const conflict = this.medicineReviewReason === 'multiple_medicine_names' || this.rawFields.some(field => field.reviewReason === 'multiple_medicine_names')
+              const found = this.rawFields.some(field => ['药品名称', '通用名称', '商品名称'].includes(field.label) && field.value)
+              uni.showToast({ title: conflict ? '检测到多个药品，请重新拍摄' : found ? '身份候选已识别，请核对' : '未提取到药名，请重新拍摄', icon: conflict || !found ? 'none' : 'success' })
             } else {
               uni.showToast({ title: '识别完成', icon: 'success' })
             }
@@ -743,15 +597,20 @@ export default {
       if (this.scanImagePath) uni.previewImage({ urls: [this.scanImagePath], current: this.scanImagePath })
     },
     clearMedicineScan() {
+      this.resetLeafletUsage()
       this.scanImagePath = ''
       this.scanResult = null
       this.confidence = 0
       this.rawFields = []
       this.rawTexts = []
+      this.localRecognition = []
       this.storedFile = ''
+      this.medicineReviewReason = ''
       this.outputDir = ''
     },
     applyScanResult(result) {
+      this.medicineReviewReason = result.reviewReason || ''
+      this.localRecognition = Array.isArray(result.localRecognition) ? result.localRecognition.slice(0, 3) : []
       this.confidence = result.confidence || 0
       this.rawFields = Array.isArray(result.fields) ? result.fields : []
       this.rawTexts = Array.isArray(result.texts) ? result.texts : []
@@ -792,108 +651,4 @@ export default {
 }
 </script>
 
-<style scoped>
-.page-container { min-height: 100vh; background: #F4F7F5; }
-.custom-nav { position: fixed; top: 0; left: 0; right: 0; z-index: 999; background: rgba(244, 247, 245, 0.92); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-bottom: 1rpx solid #DDE7E1; }
-.status-bar { height: var(--status-bar-height); }
-.nav-content { height: 100rpx; padding: 0 32rpx; display: flex; align-items: center; justify-content: space-between; }
-.nav-back { width: 60rpx; height: 60rpx; display: flex; align-items: center; justify-content: center; }
-.nav-back-icon { font-size: 56rpx; color: #17231F; font-weight: 300; line-height: 1; }
-.nav-placeholder { width: 60rpx; }
-.nav-title { position: absolute; left: 50%; transform: translateX(-50%); font-size: 36rpx; font-weight: 700; color: #17231F; }
-.page-content { padding: 32rpx; padding-top: calc(var(--status-bar-height) + 100rpx + 32rpx); padding-bottom: 80rpx; }
-.page-content.with-action-bar { padding-bottom: 190rpx; }
-.page-desc { display: block; font-size: 26rpx; color: #71817A; line-height: 1.6; }
-
-.form-card, .result-card { margin-top: 28rpx; padding: 30rpx; border-radius: 22rpx; background: #FFFFFF; border: 1rpx solid #DDE7E1; box-shadow: 0 10rpx 24rpx rgba(31, 72, 55, 0.05); }
-.form-card .section-title { display: block; }
-.section-head { display: flex; justify-content: space-between; align-items: center; gap: 20rpx; }
-.section-title { font-size: 30rpx; color: #17231F; font-weight: 700; }
-.section-tip { color: #9AA8A1; font-size: 22rpx; }
-.form-row { display: flex; align-items: center; justify-content: space-between; min-height: 88rpx; border-bottom: 1rpx solid #EEF4F1; }
-.form-row:last-child { border-bottom: none; }
-.form-label { color: #50605A; font-size: 27rpx; flex-shrink: 0; }
-.form-input { flex: 1; height: 88rpx; margin-left: 24rpx; text-align: right; font-size: 27rpx; color: #17231F; }
-.form-placeholder { color: #A8B4AE; }
-.form-value-wrap { display: flex; align-items: center; gap: 8rpx; }
-.form-value { font-size: 27rpx; color: #17231F; }
-.form-arrow { color: #A8B4AE; font-size: 32rpx; line-height: 1; }
-.datetime-row { display: flex; align-items: center; gap: 12rpx; }
-.datetime-pill { padding: 10rpx 18rpx; border-radius: 12rpx; background: #F0FAF6; color: #0E7F72; font-size: 25rpx; }
-
-.pick-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20rpx; margin-top: 24rpx; }
-.pick-block { height: 180rpx; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16rpx; border-radius: 16rpx; background: #F7FBF9; border: 1rpx dashed #BFDCD2; }
-.pick-block-hover { background: #EAF6F1; }
-.pick-label { color: #0E7F72; font-size: 26rpx; font-weight: 600; }
-
-.anim-icon { position: relative; width: 96rpx; height: 96rpx; }
-.cam { animation: float 2.4s ease-in-out infinite; }
-.cam-body { position: absolute; left: 6rpx; right: 6rpx; top: 26rpx; bottom: 12rpx; border-radius: 14rpx; background: #0E9F8E; }
-.cam-top { position: absolute; left: 26rpx; top: -12rpx; width: 34rpx; height: 14rpx; border-radius: 6rpx 6rpx 0 0; background: #0E9F8E; }
-.cam-lens { position: absolute; left: 50%; top: 50%; width: 34rpx; height: 34rpx; margin: -17rpx 0 0 -17rpx; border-radius: 50%; background: #F0FAF6; border: 6rpx solid #0B8478; box-sizing: border-box; animation: lens 2.4s ease-in-out infinite; }
-.cam-flash { position: absolute; right: 14rpx; top: 10rpx; width: 12rpx; height: 12rpx; border-radius: 50%; background: #FDE68A; animation: blink 1.6s ease-in-out infinite; }
-
-.photo { animation: tilt 3s ease-in-out infinite; }
-.photo-frame { position: absolute; left: 12rpx; right: 12rpx; top: 16rpx; bottom: 16rpx; border-radius: 12rpx; background: #0E9F8E; overflow: hidden; }
-.photo-sun { position: absolute; left: 16rpx; top: 14rpx; width: 18rpx; height: 18rpx; border-radius: 50%; background: #FDE68A; animation: blink 2s ease-in-out infinite; }
-.photo-hill { position: absolute; left: 12rpx; bottom: 10rpx; width: 0; height: 0; border-left: 24rpx solid transparent; border-right: 24rpx solid transparent; border-bottom: 28rpx solid #F0FAF6; }
-.photo-hill.second { left: 48rpx; bottom: 10rpx; border-left-width: 18rpx; border-right-width: 18rpx; border-bottom-width: 22rpx; }
-
-@keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-8rpx); } }
-@keyframes lens { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.12); } }
-@keyframes blink { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
-@keyframes tilt { 0%, 100% { transform: rotate(-4deg); } 50% { transform: rotate(4deg); } }
-
-.image-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16rpx; margin-top: 24rpx; }
-.image-item { position: relative; width: 100%; height: 180rpx; border-radius: 14rpx; overflow: hidden; background: #F4F7F5; }
-.image-thumb { width: 100%; height: 100%; }
-.image-mask { position: absolute; left: 0; right: 0; top: 0; bottom: 0; display: flex; align-items: center; justify-content: center; background: rgba(23, 35, 31, 0.45); }
-.image-mask-text { color: #FFFFFF; font-size: 22rpx; }
-.image-remove { position: absolute; right: 8rpx; top: 8rpx; width: 40rpx; height: 40rpx; border-radius: 50%; background: rgba(23, 35, 31, 0.6); color: #FFFFFF; font-size: 28rpx; line-height: 38rpx; text-align: center; }
-
-.add-file-btn { padding: 8rpx 18rpx; border-radius: 999rpx; background: #E1F3ED; color: #0E7F72; font-size: 24rpx; font-weight: 600; }
-.file-list { margin-top: 16rpx; }
-.file-item { display: flex; align-items: center; justify-content: space-between; padding: 22rpx 0; border-bottom: 1rpx solid #EEF4F1; }
-.file-item:last-child { border-bottom: none; }
-.file-main { flex: 1; min-width: 0; }
-.file-name { display: block; color: #17231F; font-size: 26rpx; font-weight: 600; word-break: break-all; }
-.file-meta { display: block; margin-top: 6rpx; color: #9AA8A1; font-size: 22rpx; }
-.file-delete { flex-shrink: 0; margin-left: 20rpx; color: #B91C1C; font-size: 24rpx; }
-.empty-tip { display: block; margin-top: 20rpx; color: #A8B4AE; font-size: 24rpx; }
-
-.medicine-scan-hint { display: block; margin-top: 20rpx; color: #71817A; font-size: 23rpx; line-height: 1.5; }
-.medicine-form-item { margin-top: 24rpx; padding: 24rpx; border-radius: 14rpx; background: #F4F7F5; }
-.medicine-form-label { display: block; margin-bottom: 12rpx; color: #71817A; font-size: 24rpx; }
-.medicine-form-item input { width: 100%; font-size: 28rpx; color: #17231F; background: transparent; }
-.stock-input-row { display: flex; align-items: center; gap: 16rpx; }
-.stock-input-row input:first-child { flex: 2; min-width: 0; }
-.stock-unit-picker { flex: 1; min-width: 0; padding-left: 16rpx; border-left: 1rpx solid #DDE7E1; font-size: 28rpx; color: #17231F; }
-.stock-unit-placeholder { color: #999; }
-.stock-unit-arrow { margin-left: 6rpx; color: #71817A; }
-.form-hint { display: block; margin-top: 14rpx; color: #50605A; font-size: 23rpx; line-height: 1.5; }
-.leaflet-lookup { margin: 22rpx 0 0; height: 78rpx; display: flex; align-items: center; justify-content: center; border-radius: 14rpx; background: #E1F3ED; color: #0E7F72; font-size: 26rpx; font-weight: 700; }
-.leaflet-item { background: #F7FAF8; }
-.leaflet-textarea { width: 100%; min-height: 120rpx; box-sizing: border-box; padding: 16rpx; border-radius: 10rpx; background: #FFFFFF; color: #17231F; font-size: 26rpx; line-height: 1.5; }
-.error-message { color: #B45309; }
-.medicine-safety-note { margin-top: 22rpx; }
-.action-btn.disabled { opacity: 0.55; }
-.save-btn { height: 84rpx; display: flex; align-items: center; justify-content: center; border-radius: 14rpx; background: #0E9F8E; color: #FFFFFF; font-size: 28rpx; font-weight: 700; border: 1rpx solid #0E9F8E; }
-
-.confidence { padding: 8rpx 14rpx; border-radius: 999rpx; background: #E1F3ED; color: #0E9F8E; font-size: 22rpx; font-weight: 700; }
-.result-meta { display: flex; justify-content: space-between; align-items: center; margin-top: 24rpx; padding-bottom: 20rpx; border-bottom: 1rpx solid #E8F1ED; }.result-meta-label { color: #71817A; font-size: 25rpx; }.result-meta-value { color: #17231F; font-size: 25rpx; font-weight: 700; }
-.table-scroll { width: 100%; margin-top: 12rpx; }
-.ocr-table { min-width: 1080rpx; }
-.table-row { display: flex; align-items: center; min-height: 82rpx; border-bottom: 1rpx solid #E8F1ED; }.table-row.warning { background: #FFF9F1; }.table-head { min-height: 68rpx; background: #F0FAF6; border-radius: 10rpx; border-bottom: none; }.table-cell { flex-shrink: 0; padding: 18rpx 14rpx; box-sizing: border-box; color: #50605A; font-size: 23rpx; line-height: 1.35; word-break: break-all; }.table-cell.name { width: 360rpx; color: #17231F; }.table-cell.value { width: 170rpx; font-weight: 700; color: #17231F; }.table-cell.unit { width: 160rpx; }.table-cell.reference { width: 230rpx; }.table-cell.status { width: 140rpx; text-align: center; color: #36B37E; font-weight: 600; }.table-head .table-cell { padding-top: 14rpx; padding-bottom: 14rpx; color: #0E9F8E; font-size: 22rpx; font-weight: 700; }.table-row.warning .table-cell.value, .table-cell.status.warning { color: #C56F20; }.table-cell.status.pending { color: #9A7A3A; }
-.notice-box { margin-top: 22rpx; padding: 24rpx; border-radius: 14rpx; background: #FFF7ED; color: #B96B25; font-size: 24rpx; line-height: 1.5; border: 1rpx solid #F3D8B7; }
-.leaflet-options { margin-top: 18rpx; }
-.leaflet-option { padding: 18rpx; margin-top: 12rpx; border: 1rpx solid #DDE7E1; border-radius: 12rpx; color: #50605A; word-break: break-all; }
-.leaflet-option.selected { border-color: #0E9F8E; background: #F0FAF6; color: #0E7F72; }
-.leaflet-source { display: block; margin-top: 16rpx; color: #71817A; font-size: 23rpx; }
-.leaflet-section { margin-top: 22rpx; padding-top: 20rpx; border-top: 1rpx solid #E8F1ED; }
-.leaflet-section-title { display: block; color: #0E7F72; font-size: 27rpx; font-weight: 700; }
-.leaflet-section-content { display: block; margin-top: 10rpx; color: #50605A; font-size: 25rpx; line-height: 1.6; white-space: pre-wrap; }
-.leaflet-import-action { margin-top: 20rpx; height: 76rpx; display: flex; align-items: center; justify-content: center; border-radius: 14rpx; background: #0E9F8E; color: #FFFFFF; font-size: 26rpx; font-weight: 700; }
-.leaflet-notice { margin-top: 22rpx; }.confidence.blocked { background: #FFF7ED; color: #B96B25; }
-.result-action-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 998; display: flex; gap: 16rpx; padding: 18rpx 32rpx calc(18rpx + env(safe-area-inset-bottom)); background: rgba(255, 255, 255, 0.96); border-top: 1rpx solid #DDE7E1; box-shadow: 0 -8rpx 24rpx rgba(31, 72, 55, 0.08); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); }
-.action-btn { flex: 1; height: 84rpx; display: flex; align-items: center; justify-content: center; border-radius: 14rpx; font-size: 28rpx; font-weight: 700; }.action-btn.secondary { color: #50605A; background: #F4F7F5; border: 1rpx solid #DDE7E1; }.action-btn.primary { color: #FFFFFF; background: #0E9F8E; border: 1rpx solid #0E9F8E; }
-</style>
+<style scoped src="./ocr_scan.css"></style>

@@ -5,16 +5,18 @@ services:
     image: mysql:8.4
     container_name: health-assistant-mysql
     environment:
-      MYSQL_ROOT_PASSWORD: root_password
-      MYSQL_DATABASE: health_assistant
-      MYSQL_USER: health_user
-      MYSQL_PASSWORD: health_password
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in the root .env}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-health_assistant}
+      MYSQL_USER: ${MYSQL_USER:-health_user}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in the root .env}
     ports:
-      - "3306:3306"
+      - "127.0.0.1:${MYSQL_HOST_PORT:-3307}:3306"
+    cpus: ${MYSQL_CPUS:-2.0}
+    mem_limit: ${MYSQL_MEMORY:-2g}
     volumes:
       - mysql_data:/var/lib/mysql
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uhealth_user", "-phealth_password"]
+      test: ["CMD-SHELL", 'MYSQL_PWD="$${MYSQL_PASSWORD}" mysqladmin ping -h 127.0.0.1 -u"$${MYSQL_USER}"']
       interval: 10s
       timeout: 5s
       retries: 10
@@ -23,8 +25,10 @@ services:
     image: qdrant/qdrant:v1.10.1
     container_name: health-assistant-qdrant
     ports:
-      - "6333:6333"
-      - "6334:6334"
+      - "127.0.0.1:6333:6333"
+      - "127.0.0.1:6334:6334"
+    cpus: ${QDRANT_CPUS:-1.0}
+    mem_limit: ${QDRANT_MEMORY:-1g}
     volumes:
       - qdrant_data:/qdrant/storage
     healthcheck:
@@ -34,12 +38,14 @@ services:
       retries: 10
 
   searxng:
-    image: searxng/searxng:latest
+    image: ${SEARXNG_IMAGE:-searxng/searxng@sha256:5ed0323b5f5f8701264ef65e239a2bd83cb57098f2b971fa30bf79c06eeae271}
     container_name: health-assistant-searxng
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
+    cpus: ${SEARXNG_CPUS:-1.0}
+    mem_limit: ${SEARXNG_MEMORY:-512m}
     volumes:
-      - ./runtime/searxng:/etc/searxng
+      - ./config/searxng:/etc/searxng
     environment:
       SEARXNG_BASE_URL: http://localhost:8080/
     healthcheck:
@@ -48,16 +54,42 @@ services:
       timeout: 5s
       retries: 5
 
+  redis:
+    profiles: ["cache"]
+    image: redis:7.4.2-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    cpus: ${REDIS_CPUS:-0.5}
+    mem_limit: ${REDIS_MEMORY:-512m}
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
   backend:
     platform: linux/amd64
+    image: ${BACKEND_IMAGE:-health-assistant-backend:latest}
     build:
       context: ./backend
       dockerfile: Dockerfile
+      target: ${BACKEND_BUILD_TARGET:-api}
     container_name: health-assistant-backend
     restart: unless-stopped
-    environment:
+    cpus: ${BACKEND_CPUS:-2.0}
+    mem_limit: ${BACKEND_MEMORY:-4g}
+    environment: &backend_environment
       APP_ENV: ${APP_ENV:-production}
-      AUTH_TOKEN_SECRET: ${AUTH_TOKEN_SECRET:-dev-health-assistant-change-me}
+      AUTH_TOKEN_SECRET: ${AUTH_TOKEN_SECRET:?Set AUTH_TOKEN_SECRET in the root .env}
+      AUTH_TOKEN_TTL_SECONDS: ${AUTH_TOKEN_TTL_SECONDS:-3600}
+      AUTH_REFRESH_TTL_SECONDS: ${AUTH_REFRESH_TTL_SECONDS:-604800}
+      AI_RATE_LIMIT_REQUESTS: ${AI_RATE_LIMIT_REQUESTS:-20}
+      AI_RATE_LIMIT_WINDOW_SECONDS: ${AI_RATE_LIMIT_WINDOW_SECONDS:-60}
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
+      LOG_JSON: ${LOG_JSON:-true}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
       WECHAT_APP_ID: ${WECHAT_APP_ID:-}
       WECHAT_APP_SECRET: ${WECHAT_APP_SECRET:-}
       NOTIFICATIONS_ENABLED: ${NOTIFICATIONS_ENABLED:-false}
@@ -67,48 +99,63 @@ services:
       NOTIFICATION_POLL_SECONDS: ${NOTIFICATION_POLL_SECONDS:-30}
       NOTIFICATION_HTTP_TIMEOUT_SECONDS: ${NOTIFICATION_HTTP_TIMEOUT_SECONDS:-10}
       NOTIFICATION_MAX_ATTEMPTS: ${NOTIFICATION_MAX_ATTEMPTS:-3}
+      NOTIFICATION_BATCH_SIZE: ${NOTIFICATION_BATCH_SIZE:-100}
       TZ: ${TZ:-Asia/Shanghai}
       HOST: 0.0.0.0
       PORT: 8000
-      CORS_ORIGINS: "*"
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
       DATABASE_STARTUP_RETRIES: ${DATABASE_STARTUP_RETRIES:-10}
       DATABASE_STARTUP_RETRY_SECONDS: ${DATABASE_STARTUP_RETRY_SECONDS:-1}
-      DATABASE_URL: mysql+pymysql://health_user:health_password@mysql:3306/health_assistant
-      VECTOR_DB_URL: http://qdrant:6333
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL with URL-encoded credentials in the root .env}
+      REDIS_URL: ${REDIS_URL:-}
+      RAG_SHARED_CACHE_SECONDS: ${RAG_SHARED_CACHE_SECONDS:-600}
+      # AI v2 only; explicitly set empty when rolling back to legacy APIs.
+      VECTOR_DB_URL: ${AI_DOCUMENT_VECTOR_DB_URL-http://qdrant:6333}
       VECTOR_COLLECTION: health_documents_bge_m3
       LOCAL_LLM_ENABLED: "true"
       LOCAL_LLM_BASE_URL: http://host.docker.internal:11434
-      LOCAL_LLM_MODEL: qwen2.5:7b
-      FAST_LLM_MODEL: qwen2.5:7b
+      LOCAL_LLM_PROVIDER: ${LOCAL_LLM_PROVIDER:-ollama}
+      LOCAL_LLM_CHAT_BASE_URL: ${LOCAL_LLM_CHAT_BASE_URL:-}
+      LOCAL_LLM_API_KEY: ${LOCAL_LLM_API_KEY:-}
+      LOCAL_LLM_MODEL: ${LOCAL_LLM_MODEL:-qwen2.5:7b}
+      FAST_LLM_MODEL: ${FAST_LLM_MODEL:-qwen2.5:7b}
+      RERANKER_ENABLED: ${RERANKER_ENABLED:-false}
+      RERANKER_CACHE_DIR: ${RERANKER_CACHE_DIR:-/app/runtime/reranker-models}
       WEB_SEARCH_ENABLED: "true"
       WEB_SEARCH_URL: http://searxng:8080/search
       UPLOAD_DIR: /app/uploads
-      OCR_PYTHON: /usr/bin/python
+      OCR_PYTHON: python
       OCR_OUTPUT_DIR: /app/uploads/ocr
       OCR_TIMEOUT_SECONDS: ${OCR_TIMEOUT_SECONDS:-600}
       OCR_MEDICINE_TIMEOUT_SECONDS: ${OCR_MEDICINE_TIMEOUT_SECONDS:-300}
+      OCR_MEDICINE_USE_ORIENTATION: ${OCR_MEDICINE_USE_ORIENTATION:-false}
+      OCR_MEDICINE_CROP_MODEL: ${OCR_MEDICINE_CROP_MODEL:-off}
       OCR_MAX_SIDE: ${OCR_MAX_SIDE:-2400}
       OCR_MAX_IMAGE_PIXELS: ${OCR_MAX_IMAGE_PIXELS:-40000000}
       OCR_MAX_PENDING_JOBS: ${OCR_MAX_PENDING_JOBS:-2}
-      OMP_NUM_THREADS: "1"
-      OPENBLAS_NUM_THREADS: "1"
-      MKL_NUM_THREADS: "1"
+      OCR_WORKER_ENABLED: "false"
+      OMP_NUM_THREADS: "${OCR_CPU_THREADS:-4}"
+      OPENBLAS_NUM_THREADS: "${OCR_CPU_THREADS:-4}"
+      MKL_NUM_THREADS: "${OCR_CPU_THREADS:-4}"
       FLAGS_use_mkldnn: "0"
+      OCR_CPU_THREADS: "${OCR_CPU_THREADS:-4}"
       FLAGS_allocator_strategy: auto_growth
       LEAFLET_OUTPUT_DIR: /app/uploads/leaflets
       LEAFLET_BROWSER_USER_DATA_DIR: /app/runtime/leaflet-browser
     ports:
       - "8000:8000"
-    volumes:
+    volumes: &backend_volumes
       - ./backend/uploads:/app/uploads
       - ./backend/runtime:/app/runtime
       - paddlex_data:/root/.paddlex
-    depends_on:
+    depends_on: &backend_dependencies
       mysql:
         condition: service_healthy
       qdrant:
         condition: service_healthy
       searxng:
+        condition: service_healthy
+      ocr-worker:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/ping', timeout=3)"]
@@ -116,19 +163,73 @@ services:
       timeout: 5s
       retries: 10
 
-  notification-worker:
+  prometheus:
+    profiles: ["monitoring"]
+    image: prom/prometheus:v3.4.1
+    restart: unless-stopped
+    user: "0:0"
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+    cpus: ${PROMETHEUS_CPUS:-0.5}
+    mem_limit: ${PROMETHEUS_MEMORY:-512m}
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus_data:/prometheus
+    secrets:
+      - health_metrics_token
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  ocr-worker:
     platform: linux/amd64
+    image: ${OCR_IMAGE:-health-assistant-ocr:latest}
     build:
       context: ./backend
       dockerfile: Dockerfile
+      target: ocr-worker
+    command: ["python", "-m", "app.ocr_queue_worker"]
+    restart: unless-stopped
+    stop_grace_period: 30s
+    cpus: ${OCR_CPUS:-4.0}
+    mem_limit: ${OCR_MEMORY:-8g}
+    environment:
+      <<: *backend_environment
+      OCR_WORKER_ENABLED: "true"
+      NOTIFICATIONS_ENABLED: "false"
+    volumes: *backend_volumes
+    depends_on:
+      mysql:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.ocr_queue_worker", "--health"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+  notification-worker:
+    platform: linux/amd64
+    image: ${NOTIFICATION_IMAGE:-health-assistant-notifications:latest}
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: notification-worker
     container_name: health-assistant-notification-worker
     command: ["python", "-m", "app.notification_worker"]
     restart: unless-stopped
+    cpus: ${NOTIFICATION_CPUS:-0.5}
+    mem_limit: ${NOTIFICATION_MEMORY:-512m}
     environment:
       APP_ENV: ${APP_ENV:-production}
       DATABASE_STARTUP_RETRIES: ${DATABASE_STARTUP_RETRIES:-10}
       DATABASE_STARTUP_RETRY_SECONDS: ${DATABASE_STARTUP_RETRY_SECONDS:-1}
-      DATABASE_URL: mysql+pymysql://health_user:health_password@mysql:3306/health_assistant
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in the root .env}
       WECHAT_APP_ID: ${WECHAT_APP_ID:-}
       WECHAT_APP_SECRET: ${WECHAT_APP_SECRET:-}
       NOTIFICATIONS_ENABLED: ${NOTIFICATIONS_ENABLED:-false}
@@ -138,6 +239,9 @@ services:
       NOTIFICATION_POLL_SECONDS: ${NOTIFICATION_POLL_SECONDS:-30}
       NOTIFICATION_HTTP_TIMEOUT_SECONDS: ${NOTIFICATION_HTTP_TIMEOUT_SECONDS:-10}
       NOTIFICATION_MAX_ATTEMPTS: ${NOTIFICATION_MAX_ATTEMPTS:-3}
+      NOTIFICATION_BATCH_SIZE: ${NOTIFICATION_BATCH_SIZE:-100}
+      LOG_JSON: ${LOG_JSON:-true}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
       TZ: ${TZ:-Asia/Shanghai}
     depends_on:
       mysql:
@@ -152,3 +256,9 @@ volumes:
   qdrant_data:
   paddlex_data:
     name: health-assistant_paddlex_data
+  redis_data:
+  prometheus_data:
+
+secrets:
+  health_metrics_token:
+    file: ./backend/runtime/monitoring/metrics-token

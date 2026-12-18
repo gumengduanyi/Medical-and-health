@@ -5,24 +5,36 @@
       <view class="nav-content">
         <view class="nav-back" @click="goBack"><text class="nav-back-icon">‹</text></view>
         <text class="nav-title">AI 健康问答</text>
-        <view class="nav-placeholder"></view>
+        <text class="new-chat" @click="clearConversation">清空</text>
       </view>
     </view>
 
     <view class="page-content">
     <view class="chat-card">
+      <text v-if="sessionError" class="care-warning">{{ sessionError }}</text>
       <view v-if="!messages.length" class="chat-empty">可以直接提问，也可以选择下方问题开始对话。</view>
       <view v-for="item in messages" :key="item.id" class="chat-item" :class="item.role">
         <view v-if="item.role === 'assistant'" class="avatar">AI</view>
         <view class="bubble" :class="{ 'user-bubble': item.role === 'user' }">
-          <text class="bubble-text">{{ item.content }}</text>
+          <text v-if="!item.cards || !item.cards.length" class="bubble-text">{{ item.content }}</text>
+          <view v-for="(card, cardIndex) in item.cards || []" :key="`${item.id}-card-${cardIndex}`" class="answer-card" :class="{ warning: card.kind === 'warning' }">
+            <text class="card-heading">{{ card.title }}</text>
+            <text selectable class="bubble-text">{{ card.text }}</text>
+            <text v-if="card.source_ids && card.source_ids.length" class="source-domain">来源：{{ card.source_ids.join('、') }}</text>
+          </view>
+          <view v-if="item.requiresClinician" class="care-warning">请留意就医提示，不要等待 AI 排除风险。</view>
+          <view v-for="question in item.questions || []" :key="`${item.id}-${question.id}`" class="followup-question">
+            <text class="bubble-text">{{ question.text }}</text>
+            <text v-for="choice in question.choices || []" :key="choice" class="chip" @click="ask(choice)">{{ choice }}</text>
+          </view>
           <view v-if="item.sources && item.sources.length" class="source-list">
-            <view class="source-item" v-for="(source, index) in item.sources" :key="`${source.id}-${index}`" :class="{ linked: source.metadata && (source.metadata.report_id || source.metadata.record_id) }" @click="openSource(source)">
+            <view class="source-item" v-for="(source, index) in item.sources" :key="`${source.id}-${index}`" :class="{ linked: source.metadata && (source.metadata.report_id || source.metadata.record_id || source.metadata.medicine_id || source.metadata.visit_id) }" @click="openSource(source)">
               <text v-if="source.metadata && source.metadata.citation_id" class="citation-id">[{{ source.metadata.citation_id }}]</text>
               <text class="source-title">{{ source.title }}</text>
-              <text class="source-excerpt">{{ source.excerpt }}</text>
+              <text class="source-domain">{{ sourceMethod(source) }}</text>
+              <text class="source-excerpt">{{ sourceExcerpt(source) }}</text>
               <text v-if="source.metadata && source.metadata.domain" class="source-domain">{{ source.metadata.domain }}{{ source.metadata.published_at ? ` · ${source.metadata.published_at}` : '' }}</text>
-              <text v-if="source.metadata && (source.metadata.report_id || source.metadata.record_id || source.metadata.url)" class="source-open">{{ source.metadata.report_id ? '查看报告 ›' : source.metadata.record_id ? '查看健康记录 ›' : '复制来源链接' }}</text>
+              <text v-if="source.metadata && (source.metadata.report_id || source.metadata.record_id || source.metadata.medicine_id || source.metadata.visit_id || source.metadata.url)" class="source-open">{{ source.metadata.report_id ? '查看报告 ›' : source.metadata.record_id ? '查看健康记录 ›' : source.metadata.medicine_id ? '查看药品 ›' : source.metadata.visit_id ? '查看诊疗记录 ›' : '复制来源链接' }}</text>
             </view>
           </view>
           <text v-if="item.safetyNotice" class="safety-note">{{ item.safetyNotice }}</text>
@@ -45,7 +57,7 @@
 </template>
 
 <script>
-import { sendAiMessage } from '@/services/modules/ai.service.js'
+import { sendAiMessage, clearAiSession } from '@/services/modules/ai.service.js'
 import { safeNavigateBack, smoothNavigateTo } from '@/utils/router.js'
 
 export default {
@@ -55,7 +67,9 @@ export default {
       nextMessageId: 1,
       messages: [],
       loading: false,
-      questions: ['我的血压为什么偏高？', '这份体检报告要注意什么？', '阿司匹林有什么禁忌？', '我今天该先处理什么？']
+      sessionId: '',
+      sessionError: '',
+      questions: ['我现在有点感冒，应该怎么办？', '我的最近一次空腹血糖是多少？', '我的药箱里有什么药？', '阿司匹林有什么作用？']
     }
   },
   methods: {
@@ -81,11 +95,14 @@ export default {
       })
       this.loading = true
       try {
-        const response = await sendAiMessage({ message, history })
+        const response = await sendAiMessage({ message, history, context: { session_id: this.sessionId } })
+        this.sessionId = response.session_id || ''
         this.updateAssistantMessage(assistantId, {
           content: response.content || '当前资料不足，暂时没有可返回的结论。',
           sources: response.sources || [],
-          safetyNotice: response.safety_notice || ''
+          safetyNotice: response.safety_notice || '',
+          cards: response.cards || [], questions: response.questions || [],
+          requiresClinician: Boolean(response.requires_clinician), status: response.status || 'ready'
         })
       } catch (error) {
         const errorMessage = error && error.message ? error.message : '请确认手机与电脑连接同一网络，并检查后端服务是否运行。'
@@ -102,12 +119,68 @@ export default {
     retry(message) {
       if (!this.loading) this.ask(message)
     },
+    async clearConversation() {
+      if (this.loading) return
+      this.loading = true
+      try {
+        if (this.sessionId) await clearAiSession(this.sessionId)
+        this.sessionId = ''
+        this.messages = []
+        this.inputText = ''
+        this.sessionError = ''
+      } catch (error) {
+        this.sessionError = error?.message || '会话清空失败，请重试。'
+      } finally { this.loading = false }
+    },
+    sourceMethod(source) {
+      const metadata = source.metadata || {}
+      if (metadata.retrieval === 'database') return `当前账号数据库查询 · 非向量检索${metadata.tool_name ? ` · ${metadata.tool_name}` : ''}`
+      if (source.source_type === 'tool_status') return '查询状态提示 · 非健康结论'
+      if (source.source_type === 'drug_leaflet') return '已审核说明书 · 身份核验通过'
+      if (source.source_type === 'leaflet_summary') return '来源 AI 转述摘要 · 非原文'
+      if (source.source_type === 'leaflet_link') return '来源候选 · 不作为用法依据'
+      if (source.source_type === 'web') return '搜索摘要 · 非网页全文'
+      if (source.source_type === 'care_guidance') return '公开照护资料 · 未经独立临床审核'
+      return '公共知识文档'
+    },
+    sourceExcerpt(source) {
+      const metadata = source.metadata || {}
+      if (metadata.retrieval !== 'database') return source.excerpt || ''
+      let result
+      try { result = JSON.parse(source.excerpt) } catch (error) { return '查询结果格式异常，请重试。' }
+      if (result.fields) {
+        const labels = { name: '姓名', sex: '性别', age: '年龄', height: '身高', weight: '体重', allergy: '过敏史', disease: '既往病史', family_history: '家族史' }
+        return Object.entries(result.fields).map(([key, value]) => `${labels[key] || key}：${value || '未填写'}`).join('\n')
+      }
+      if (result.trends) {
+        return result.trends.flatMap(item => [
+          `${item.label} (${item.unit || '单位未记录'})${item.delta === null ? ' · 样本不足或日期重复，未计算变化' : ` · 变化 ${item.delta}`}`,
+          ...(item.points || []).map(point => `  ${point.date}：${point.value}`)
+        ]).join('\n') || result.notice || '未找到可比较的指标'
+      }
+      const rows = result.results || []
+      const lines = rows.map(row => {
+        if (row.label) return `${row.date} · ${row.report_name || '健康报告'} · ${row.label}：${row.value || '未记录'} ${row.unit || ''}${row.reference ? `（参考 ${row.reference}）` : ''}`
+        if (row.medicine_id) return `${row.name} · ${row.stock === null ? '库存待核实' : `库存 ${row.stock} ${row.stock_unit}`} · 有效期 ${row.expire || '未记录'}`
+        if (row.visit_id) return `${row.date} · ${row.hospital || '就诊地点未记录'} · ${row.diagnosis_recorded}`
+        return ''
+      }).filter(Boolean)
+      if (result.findings?.length) lines.push(...result.findings.map(item => `${item.name}：${item.message}`))
+      if (result.total > rows.length || result.truncated) lines.push('结果过多，仅显示部分；可缩小查询范围。')
+      if (result.text_truncated) lines.push('诊疗记录正文为节选。')
+      if (result.notice) lines.push(result.notice)
+      return lines.join('\n') || '没有找到匹配的已确认资料。'
+    },
     openSource(source) {
       const metadata = source && source.metadata ? source.metadata : {}
       if (metadata.report_id) {
         smoothNavigateTo(`/pages/report_detail/report_detail?id=${encodeURIComponent(metadata.report_id)}`)
       } else if (metadata.record_id) {
         smoothNavigateTo('/pages/health_records/health_records')
+      } else if (metadata.medicine_id) {
+        smoothNavigateTo(`/pages-sub/medicine_detail/medicine_detail?id=${encodeURIComponent(metadata.medicine_id)}`)
+      } else if (metadata.visit_id) {
+        smoothNavigateTo('/pages/visit_records/visit_records')
       } else if (metadata.url) {
         uni.setClipboardData({ data: metadata.url, success: () => uni.showToast({ title: '来源链接已复制', icon: 'none' }) })
       }
@@ -123,6 +196,12 @@ export default {
 
 <style scoped>
 .page-container { min-height: 100vh; background: #F4F7F5; }
+.new-chat { color: #0E7F72; font-size: 25rpx; margin-left: auto; }
+.answer-card { padding: 16rpx 0; border-bottom: 1rpx solid #DDE7E1; }
+.answer-card.warning, .care-warning { color: #9B341D; background: #FFF1E8; padding: 16rpx; border-radius: 10rpx; }
+.card-heading { display: block; font-weight: 700; margin-bottom: 10rpx; }
+.followup-question { margin-top: 18rpx; padding: 16rpx; border: 1rpx solid #DDE7E1; border-radius: 10rpx; }
+.followup-question .chip { display: inline-block; margin-top: 10rpx; white-space: normal; }
 .custom-nav { position: fixed; top: 0; left: 0; right: 0; z-index: 999; background: rgba(244, 247, 245, 0.92); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-bottom: 1rpx solid #DDE7E1; }
 .status-bar { height: var(--status-bar-height); }
 .nav-content { height: 100rpx; padding: 0 32rpx; display: flex; align-items: center; justify-content: space-between; }

@@ -1,5 +1,5 @@
 from app.schemas.models import RagSource
-from app.services import rag_service
+from app.services.ai import rag_service
 
 
 def test_tool_plan_routes_medicine_follow_up_to_approved_leaflets_only():
@@ -17,14 +17,14 @@ def test_tool_plan_routes_medicine_follow_up_to_approved_leaflets_only():
 
 def test_medicine_lookup_reads_allowlisted_source_and_returns_brief_summary(monkeypatch):
     searched = {}
-    monkeypatch.setattr(rag_service, "search_source_links", lambda name, specification="": (
-        searched.update(name=name, specification=specification)
+    monkeypatch.setattr(rag_service, "search_source_links", lambda name, specification="", manufacturer="": (
+        searched.update(name=name, specification=specification, manufacturer=manufacturer)
         or [("https://www.nmpa.gov.cn/aspirin", "阿司匹林产品说明书来源")]
     ))
     monkeypatch.setattr(rag_service, "read_allowlisted_source", lambda _url: {
         "url": "https://www.nmpa.gov.cn/aspirin", "content_type": "application/pdf",
         "title": "说明书", "content_hash": "a" * 64,
-        "text": "药品名称：阿司匹林\n规格：500mg\n用法用量\nTEST_SOURCE_TEXT_DO_NOT_RETURN 使用时遵循包装说明。",
+        "text": "药品名称：阿司匹林\n规格：500mg\n生产厂家：Fixture Pharma\n用法用量\nTEST_SOURCE_TEXT_DO_NOT_RETURN 使用时遵循包装说明。",
     })
     monkeypatch.setattr(rag_service, "extract_target_sections", lambda _text: {
         "用法用量": "TEST_SOURCE_TEXT_DO_NOT_RETURN 阿司匹林用法用量。",
@@ -38,10 +38,11 @@ def test_medicine_lookup_reads_allowlisted_source_and_returns_brief_summary(monk
     )]
 
     _, sources = rag_service._run_read_only_tools(
-        ["search_medicine_leaflet_sources"], "阿司匹林500mg有什么禁忌？", corpus, []
+        ["search_medicine_leaflet_sources"], "阿司匹林500mg有什么禁忌？厂家：Fixture Pharma", corpus, []
     )
 
     assert searched["name"] == "阿司匹林"
+    assert searched["manufacturer"] == "Fixture Pharma"
     assert len(sources) == 1
     assert sources[0].source_type == "leaflet_summary"
     assert sources[0].metadata["tool_name"] == "search_medicine_leaflet_sources"
@@ -62,12 +63,13 @@ def test_medicine_lookup_falls_back_to_link_only_when_source_cannot_be_read(monk
     )]
 
     _, sources = rag_service._run_read_only_tools(
-        ["search_medicine_leaflet_sources"], "阿司匹林有什么禁忌？", corpus, []
+        ["search_medicine_leaflet_sources"], "阿司匹林500mg有什么禁忌？厂家：Fixture Pharma", corpus, []
     )
 
     assert len(sources) == 1
     assert sources[0].source_type == "leaflet_link"
     assert sources[0].metadata["content_verified"] is False
+    assert sources[0].metadata['read_status'] == 'failed'
 
 
 def test_medicine_use_dose_query_triggers_leaflet_source_tool():
@@ -98,8 +100,8 @@ def test_personal_search_is_only_planned_for_authenticated_personal_questions():
         "我的报告怎么样？", "我的报告怎么样？", personal_context=True, owner_id="owner-a"
     )
 
-    assert "search_my_health_data" not in no_owner
-    assert "search_my_health_data" in authenticated
+    assert "query_my_reports" not in no_owner
+    assert "query_my_reports" in authenticated
 
 
 def test_read_only_tool_dispatch_filters_private_chunks_from_public_search():
@@ -133,7 +135,9 @@ def test_local_web_tool_is_called_only_when_planned(monkeypatch):
     monkeypatch.setattr(rag_service.web_search_service, "search", lambda query: calls.append(query) or [source])
 
     _, web_sources = rag_service._run_read_only_tools(
-        ["search_local_web"], "阿司匹林 最新 官方说明书", [], []
+        ["search_local_web"], "阿司匹林 最新 官方说明书", [rag_service.RagChunk(
+            id='aspirin-topic', title='Public medicine knowledge', source_type='knowledge',
+            content='Public fixture', metadata={'tags': ['阿司匹林']})], []
     )
     _, no_web_sources = rag_service._run_read_only_tools(
         ["search_public_knowledge"], "阿司匹林", [], []

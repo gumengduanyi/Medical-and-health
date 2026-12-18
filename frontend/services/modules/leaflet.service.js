@@ -10,15 +10,6 @@ export function saveLeafletDraft(data) {
   })
 }
 
-export function importBaikeLeaflet(data) {
-  return request({
-    url: API_ENDPOINTS.leaflet.importBaike,
-    method: 'POST',
-    data,
-    loadingText: '导入说明书中'
-  })
-}
-
 export function discoverLeaflet(data) {
   return request({
     url: API_ENDPOINTS.leaflet.discover,

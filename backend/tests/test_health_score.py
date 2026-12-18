@@ -1,4 +1,4 @@
-from app.services.health_score import calculate_reference_range_score
+from app.services.health.health_score import calculate_reference_range_score
 
 
 def test_reference_score_is_unavailable_without_complete_latest_metrics():

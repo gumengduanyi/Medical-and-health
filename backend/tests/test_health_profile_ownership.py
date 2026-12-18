@@ -11,8 +11,8 @@ from sqlalchemy import create_engine
 from app.api import health
 from app.db import session as db_session
 from app.db.models import HealthProfileORM, MedicalRecordORM
-from app.services import data_store
-from app.services.auth_service import get_current_user
+from app.services.platform import data_store
+from app.services.auth.auth_service import get_current_user
 from app.schemas.models import MedicalRecord, MedicalRecordItem, UserProfile
 
 

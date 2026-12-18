@@ -8,11 +8,12 @@ from app.api import upload
 from app.db.models import UploadAssetORM
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from app.db.models import ReportORM
 from app.schemas.models import ReportCreateRequest
-from app.services import report_service
-from app.services.health_workflows import analyze_trends
+from app.services.reports import report_service
+from app.services.health.health_workflows import analyze_trends
 
 
 def test_report_requires_confirmation_and_valid_date():
@@ -24,42 +25,39 @@ def test_report_requires_confirmation_and_valid_date():
 
 def test_confirmed_photo_report_preserves_fields_and_supports_trends(monkeypatch):
     engine = create_engine("sqlite://")
-    ReportORM.__table__.create(engine)
-    UploadAssetORM.__table__.create(engine)
+    from app.db.session import Base
+    Base.metadata.create_all(engine)
     sessions = sessionmaker(bind=engine, expire_on_commit=False)
     with sessions() as session:
         session.add(UploadAssetORM(id='test.jpg', owner_id='owner', filename='test.jpg', url='/api/upload/assets/test.jpg', size=4, content_type='image/jpeg'))
         session.commit()
-    records = []
-
-    def save_record(record, owner_id):
-        record.id = "record-test"
-        record.owner_id = owner_id
-        records.append(record)
-        return record
-
     monkeypatch.setattr(report_service, "SessionLocal", sessions)
-    monkeypatch.setattr(report_service.data_store, "create_record", save_record)
     payload = ReportCreateRequest(
         name="报告", confirmed=True, reportTime="2026-10-29 12:00",
         images=[{"name": "报告图片", "url": "/api/upload/assets/test.jpg"}],
         ocr={"fields": [{"label": "指标", "value": "1.23", "unit": "mg/L"}]},
     )
     result = report_service.create_report(payload, owner_id="owner")
-    assert result["recordId"] == "record-test"
+    from app.db.models import MedicalRecordORM, MedicalRecordItemORM
+    from app.repositories.health_repository import _record_to_schema
+    with sessions() as session:
+        record = session.get(MedicalRecordORM, result['recordId'])
+        records = [_record_to_schema(record, list(session.scalars(select(MedicalRecordItemORM)
+            .where(MedicalRecordItemORM.record_id == record.id))))]
     assert records[0].date == "2026-10-29"
     assert records[0].status == "已确认"
     assert analyze_trends(records)["trends"][0]["points"][0]["value"] == "1.23"
     with sessions() as session:
         report = session.scalar(select(ReportORM))
-        assert report.record_id == "record-test"
+        assert report.record_id == result['recordId']
         assert "/api/upload/assets/test.jpg" in report.images
     engine.dispose()
 
 
 def test_report_attachment_upload_persists_asset(monkeypatch, tmp_path):
-    engine = create_engine("sqlite://")
-    UploadAssetORM.__table__.create(engine)
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    from app.db.session import Base
+    Base.metadata.create_all(engine)
     sessions = sessionmaker(bind=engine)
     monkeypatch.setattr(upload, "SessionLocal", sessions)
     monkeypatch.setattr(upload.settings, "upload_dir", str(tmp_path))

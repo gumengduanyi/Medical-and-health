@@ -1,6 +1,6 @@
 import json
 
-from app.services import web_search_service
+from app.services.ai import web_search_service
 
 
 def test_search_returns_trusted_sources_first(monkeypatch):

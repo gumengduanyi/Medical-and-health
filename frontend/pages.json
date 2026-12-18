@@ -56,7 +56,7 @@
       "root": "pages-sub",
       "pages": [
         {
-          "path": "healthInfo/healthInfo",
+          "path": "health_info/health_info",
           "style": { "navigationStyle": "custom", "navigationBarTextStyle": "white" }
         },
         {
@@ -78,6 +78,10 @@
         {
           "path": "ai_chat/ai_chat",
           "style": { "navigationStyle": "custom", "navigationBarTextStyle": "white" }
+        },
+        {
+          "path": "family_members/family_members",
+          "style": { "navigationBarTitleText": "家庭档案" }
         }
       ]
     }

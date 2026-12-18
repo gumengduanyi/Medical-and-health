@@ -10,8 +10,8 @@ from sqlalchemy.orm import sessionmaker
 from app.api import visits
 from app.db import session as db_session
 from app.schemas.models import UserProfile
-from app.services import visit_service
-from app.services.auth_service import get_current_user
+from app.services.health import visit_service
+from app.services.auth.auth_service import get_current_user
 
 
 @pytest.fixture

@@ -13,8 +13,8 @@ from app.schemas.models import (
     LeafletSourcePreviewResponse,
     UserProfile,
 )
-from app.services.auth_service import get_current_user
-from app.services import leaflet_service
+from app.services.auth.auth_service import get_current_user
+from app.services.leaflets import leaflet_service
 
 router = APIRouter(prefix="/leaflets", tags=["leaflets"])
 
@@ -26,28 +26,6 @@ def discover_leaflet_candidates(
 ):
     try:
         return leaflet_service.discover_leaflet_candidates(payload, owner=current_user.id)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-@router.post("/source-preview", response_model=LeafletSourcePreviewResponse)
-def preview_official_source(
-    payload: LeafletSourcePreviewRequest,
-    current_user: UserProfile = Depends(get_current_user),
-):
-    try:
-        return leaflet_service.preview_official_leaflet_source(payload, owner=current_user.id)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-@router.post("/source-confirm", response_model=LeafletImportResponse, status_code=201)
-def confirm_official_source(
-    payload: LeafletSourceConfirmRequest,
-    current_user: UserProfile = Depends(get_current_user),
-):
-    try:
-        return leaflet_service.confirm_official_leaflet_source(payload, owner=current_user.id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

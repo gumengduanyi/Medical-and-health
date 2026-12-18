@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Integer, String, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Index, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.session import Base
@@ -30,6 +30,8 @@ class SubscriptionRequestORM(Base):
 
 class NotificationOutboxORM(Base):
     __tablename__ = "notification_outbox"
+    __table_args__ = (Index('ix_outbox_ready', 'status', 'next_attempt_at', 'due_at'),
+                      Index('ix_outbox_stale', 'status', 'updated_at'))
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     owner_id: Mapped[str] = mapped_column(String(64), index=True)
