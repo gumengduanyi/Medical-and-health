@@ -42,7 +42,6 @@ def test_mysql_migration_refresh_and_account_quota_are_atomic(monkeypatch):
         factory = sessionmaker(bind=engine, expire_on_commit=False)
         monkeypatch.setattr(database, "SessionLocal", factory)
         monkeypatch.setattr(database, "engine", engine)
-        monkeypatch.setattr(auth_service, "SessionLocal", factory)
         monkeypatch.setattr(settings, "app_env", "development")
         monkeypatch.setattr(settings, "wechat_app_id", "")
         monkeypatch.setattr(settings, "wechat_app_secret", "")

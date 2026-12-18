@@ -30,8 +30,8 @@ def database(monkeypatch):
     engine = create_engine(f"sqlite:///{path}", connect_args={"check_same_thread": False})
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     monkeypatch.setattr(db_session, "engine", engine)
+    monkeypatch.setattr(db_session, "SessionLocal", factory)
     monkeypatch.setattr(data_store, "SessionLocal", factory)
-    monkeypatch.setattr(leaflet_service, "SessionLocal", factory)
     monkeypatch.setattr(medicine_management, "SessionLocal", factory)
     db_session.init_db()
     yield engine, factory
@@ -265,7 +265,7 @@ def test_exact_leaflet_conflict_partial_missing(client, database, monkeypatch):
 
 def test_manual_leaflet_draft_is_pending_and_idempotent(database, monkeypatch, tmp_path):
     _, factory = database
-    monkeypatch.setattr(leaflet_service, 'SessionLocal', factory)
+    monkeypatch.setattr(db_session, 'SessionLocal', factory)
     monkeypatch.setattr(leaflet_service.settings, 'leaflet_output_dir', str(tmp_path))
     payload = LeafletDraftRequest(
         generic_name='测试药',
@@ -293,7 +293,7 @@ def test_baike_leaflet_import_keeps_user_edited_sections_pending(database, monke
     from types import SimpleNamespace
 
     _, factory = database
-    monkeypatch.setattr(leaflet_service, 'SessionLocal', factory)
+    monkeypatch.setattr(db_session, 'SessionLocal', factory)
     monkeypatch.setattr(leaflet_service.settings, 'leaflet_output_dir', str(tmp_path))
     monkeypatch.setattr(
         leaflet_service.candidate_store,

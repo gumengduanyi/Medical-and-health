@@ -26,7 +26,6 @@ def runtime_db(monkeypatch, tmp_path):
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     monkeypatch.setattr(database, "engine", engine)
     monkeypatch.setattr(database, "SessionLocal", factory)
-    monkeypatch.setattr(auth_service, "SessionLocal", factory)
     monkeypatch.setattr(settings, "app_env", "development")
     monkeypatch.setattr(settings, "wechat_app_id", "")
     monkeypatch.setattr(settings, "wechat_app_secret", "")

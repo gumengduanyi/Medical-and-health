@@ -148,7 +148,7 @@ def test_source_preview_and_confirmation_save_only_user_confirmed_summary(monkey
     engine = create_engine(f"sqlite:///{tmp_path / (uuid4().hex + '.db')}")
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     monkeypatch.setattr(db_session, "engine", engine)
-    monkeypatch.setattr(leaflet_service, "SessionLocal", factory)
+    monkeypatch.setattr(db_session, "SessionLocal", factory)
     monkeypatch.setattr(leaflet_service.settings, "leaflet_output_dir", str(tmp_path / "leaflets"))
     db_session.init_db()
 
@@ -469,7 +469,7 @@ def test_automatic_usage_api_checks_source_identity(
     monkeypatch.setattr(leaflet_source_reader._SAFE_OPENER, "open",
                         lambda *_args, **_kwargs: FakeResponse(source_html, source_url))
     monkeypatch.setattr(leaflet_service, "summarize_target_sections", summarize)
-    monkeypatch.setattr(leaflet_service, "SessionLocal", unexpected_write)
+    monkeypatch.setattr(db_session, "SessionLocal", unexpected_write)
     app = FastAPI()
     app.include_router(leaflets.router, prefix="/api")
     app.dependency_overrides[get_current_user] = lambda: UserProfile(id="usage-test-owner")

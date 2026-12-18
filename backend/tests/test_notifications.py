@@ -13,6 +13,7 @@ from sqlalchemy.pool import StaticPool
 from app.api.notifications import router
 from app.core.config import settings
 from app.db.models import UserORM
+from app.db import session as database
 from app.db.notification_models import NotificationOutboxORM, SubscriptionBudgetORM
 from app.db.session import Base
 from app.schemas.models import AuthLoginRequest
@@ -28,8 +29,8 @@ def db(monkeypatch):
     engine = create_engine('sqlite://', connect_args={'check_same_thread': False}, poolclass=StaticPool)
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine, expire_on_commit=False)
+    monkeypatch.setattr(database, 'SessionLocal', factory)
     monkeypatch.setattr(service, 'SessionLocal', factory)
-    monkeypatch.setattr(auth_service, 'SessionLocal', factory)
     monkeypatch.setattr(settings, 'notifications_enabled', True)
     monkeypatch.setattr(settings, 'wechat_app_id', 'test-app')
     monkeypatch.setattr(settings, 'wechat_app_secret', 'test-secret')
