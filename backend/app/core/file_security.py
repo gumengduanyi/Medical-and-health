@@ -1,7 +1,5 @@
 """文件上传安全检查"""
 import logging
-import magic
-from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
@@ -13,7 +11,7 @@ ALLOWED_IMAGE_TYPES = {
     "image/heic",
 }
 
-# 简单的文件头检查（无需 ClamAV）
+# 简单的文件头检查（无需 python-magic）
 SAFE_SIGNATURES = {
     b'\xff\xd8\xff': 'image/jpeg',
     b'\x89PNG\r\n\x1a\n': 'image/png',
@@ -50,13 +48,17 @@ def validate_image_file(content: bytes, declared_filename: str = "") -> None:
     
     # 2. 使用 python-magic 二次确认（如果可用）
     try:
+        import magic
         mime_type = magic.from_buffer(content, mime=True)
         if mime_type not in ALLOWED_IMAGE_TYPES:
             logger.warning(f"Magic 检测到非图片类型: {mime_type}, 文件名: {declared_filename[:50]}")
             raise ValueError(f"检测到不安全的文件类型: {mime_type}")
-    except Exception as e:
+    except ImportError:
         # python-magic 不可用时降级到文件头检查
-        logger.debug(f"Magic 检测失败（可能未安装 libmagic）: {e}")
+        logger.debug("python-magic 不可用，使用文件头检查")
+    except Exception as e:
+        # Magic 检测失败，记录但不阻止（已通过文件头检查）
+        logger.debug(f"Magic 检测失败: {e}")
     
     # 3. 检查是否包含可疑的脚本标记（防御性检查）
     suspicious_patterns = [
