@@ -87,7 +87,7 @@ def test_validate_unsafe_file():
         validate_image_file(unknown, "unknown.bin")
 
 
-def test_cleanup_expired_sessions(test_db):
+def test_cleanup_expired_sessions(member_api_db):
     """测试过期会话清理"""
     from app.db.models import AuthSessionORM
     from app.db.session import SessionLocal
@@ -122,7 +122,7 @@ def test_cleanup_expired_sessions(test_db):
         assert active is not None
 
 
-def test_ocr_user_queue_limit(test_db):
+def test_ocr_user_queue_limit(member_api_db):
     """测试 OCR 用户级队列限制"""
     from app.services.ocr.ocr_service import _queue_capacity_available
     from app.db.models import OcrJobORM

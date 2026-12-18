@@ -49,6 +49,7 @@ def test_redis_fallback_to_database():
     with patch('app.core.redis_rate_limit.Redis') as MockRedis:
         MockRedis.from_url.side_effect = Exception("Redis unavailable")
         
+        # 应该捕获异常并设置 redis=None
         limiter = RedisRateLimiter("redis://localhost:6379/0")
         assert limiter.redis is None  # Redis 初始化失败
         
@@ -58,7 +59,7 @@ def test_redis_fallback_to_database():
             mock_db_consume.assert_called_once()
 
 
-def test_admin_leaflet_review_approve(test_db):
+def test_admin_leaflet_review_approve(member_api_db):
     """测试管理员批准说明书"""
     from app.api.admin import review_leaflet, LeafletReviewRequest
     from app.db.models import DrugLeafletORM
@@ -100,7 +101,7 @@ def test_admin_leaflet_review_approve(test_db):
         assert leaflet.review_note == "内容准确"
 
 
-def test_admin_leaflet_review_reject(test_db):
+def test_admin_leaflet_review_reject(member_api_db):
     """测试管理员拒绝说明书"""
     from app.api.admin import review_leaflet, LeafletReviewRequest
     from app.db.models import DrugLeafletORM
