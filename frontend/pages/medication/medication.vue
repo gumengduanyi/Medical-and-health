@@ -1,20 +1,15 @@
 <template>
-  <view class="page-container">
-    <view class="custom-nav">
-      <view class="status-bar"></view>
-      <view class="nav-content">
-        <text class="nav-title">智慧药箱</text>
-      </view>
-    </view>
+  <view class="page-container glass-tab watercolor-page page-cabinet">
+    <app-header title="智慧药箱" dark />
     
     <view class="page-content">
-    <view class="cabinet-summary">
+    <view class="cabinet-summary watercolor-card art-metric">
       <view class="summary-main">
         <text class="summary-label">药箱库存</text>
         <text class="summary-count">{{ medicines.length }}<text class="summary-unit">种药品</text></text>
       </view>
       <view class="summary-divider"></view>
-      <view class="summary-risk" @click="setFilter('expired')">
+      <view class="summary-risk" @click="setFilter('expiry_risk')">
         <text class="summary-label">过期 / 临期</text>
         <text class="summary-count risk-count">{{ riskCount }}</text>
       </view>
@@ -24,37 +19,37 @@
         <text class="summary-count pending-count">{{ unverifiedCount }}</text>
       </view>
     </view>
-    <view v-if="cabinetFindings.length" class="risk-summary">
-      <text class="risk-summary-title">需要留意</text>
+    <view v-if="cabinetFindings.length" class="risk-summary watercolor-card art-notice">
+      <view class="risk-summary-title"><image class="risk-summary-icon" src="/static/icons/dashboard/alert.png" mode="aspectFit" /><text>需要留意</text></view>
       <view v-for="(finding, index) in cabinetFindings.slice(0, 3)" :key="index" class="risk-summary-row">{{ finding.name }}：{{ finding.message }}</view>
       <text v-if="cabinetFindings.length > 3" class="risk-summary-more">另有 {{ cabinetFindings.length - 3 }} 项提醒</text>
     </view>
-    <view v-else-if="inspectionError" class="risk-summary unavailable">{{ inspectionError }}</view>
-    <view class="search-box">
-      <text class="search-icon">🔍</text>
-      <input v-model="query" class="search-input" placeholder="药箱筛选／已审核药品知识" @input="invalidateSearch" @confirm="searchKnowledge" />
-      <button size="mini" :disabled="searching || !query.trim()" @click="searchKnowledge">检索</button>
+    <view v-else-if="inspectionError" class="risk-summary unavailable watercolor-card art-notice">{{ inspectionError }}</view>
+    <view class="search-box watercolor-card art-form">
+      <image class="search-icon" src="/static/icons/dashboard/search.png" mode="aspectFit" />
+      <input v-model="query" class="search-input" placeholder="搜索药箱 / 查已审核说明书" @input="invalidateSearch" @confirm="searchKnowledge" />
+      <button class="search-button" size="mini" :disabled="searching || !query.trim()" @click="searchKnowledge">检索</button>
     </view>
 
     <view class="med-entry-grid">
-      <view class="entry-card primary" @click="goAdd">
-        <image class="entry-icon" src="/static/icons/plus.png" mode="aspectFit" />
+      <view class="entry-card primary watercolor-card art-entry" @click="goAdd">
+        <image class="entry-icon" src="/static/icons/dashboard/camera.png" mode="aspectFit" />
         <text class="entry-title">录入药品</text>
         <text class="entry-desc">手动填写或拍照识别</text>
       </view>
-      <view class="entry-card" @click="goAiChat">
-        <image class="entry-icon" src="/static/icons/sparkle.png" mode="aspectFit" />
+      <view class="entry-card entry-ai watercolor-card art-metric" @click="goAiChat">
+        <image class="entry-icon" src="/static/icons/dashboard/robot.png" mode="aspectFit" />
         <text class="entry-title">问 AI 用药</text>
         <text class="entry-desc">禁忌与相互作用</text>
       </view>
-      <view class="entry-card" @click="goManagement">
-        <image class="entry-icon" src="/static/icons/report.png" mode="aspectFit" />
+      <view class="entry-card entry-plan watercolor-card art-amber" @click="goManagement">
+        <image class="entry-icon" src="/static/icons/dashboard/calendar.png" mode="aspectFit" />
         <text class="entry-title">批次与计划</text>
         <text class="entry-desc">库存流水和服药提醒</text>
       </view>
     </view>
 
-    <view v-if="searchState" class="section-card">
+    <view v-if="searchState" class="section-card watercolor-card art-list">
       <text class="section-title">已审核药品知识 · RAG 检索</text>
       <text class="med-desc">{{ searchMessage }}</text>
       <view v-for="(result, index) in searchResults" :key="result.id + '-' + index" class="knowledge-result">
@@ -65,32 +60,35 @@
       </view>
       <text class="med-desc">仅展示检索原文，不构成个体用药建议。</text>
     </view>
-    <view class="section-card">
-      <text class="section-title">分类与排序</text>
-      <picker :range="filterOptions" range-key="label" @change="filter = filterOptions[Number($event.detail.value)].value"><view>分类：{{ filterLabel }}</view></picker>
-      <picker :range="sortOptions" range-key="label" @change="sort = sortOptions[Number($event.detail.value)].value"><view>排序：{{ sortLabel }}</view></picker>
+    <view class="inventory-toolbar">
+      <scroll-view class="filter-scroll" scroll-x :show-scrollbar="false">
+        <view class="filter-options">
+          <view v-for="item in filterOptions" :key="item.value" class="filter-pill" :class="{ selected: filter === item.value }" @click="setFilter(item.value)">{{ item.label }}</view>
+        </view>
+      </scroll-view>
+      <picker :range="sortOptions" range-key="label" :value="sortIndex" @change="sort = sortOptions[Number($event.detail.value)].value"><view class="sort-trigger"><text>{{ sortOptions[sortIndex].label }}</text><image class="sort-chevron" src="/static/icons/dashboard/chevron.png" mode="aspectFit" /></view></picker>
     </view>
     <view class="section-head list-head">
       <text class="section-title">药品库存（按批次）</text>
       <text class="section-subtitle">共 {{ medicines.length }} 种 · 筛选 {{ filteredMedicines.length }} 种</text>
     </view>
-    <view v-if="loading" class="section-card">正在加载药箱…</view>
-    <view v-else-if="loadError" class="section-card">{{ loadError }}<button @click="loadMedicines">重新加载</button></view>
-    <view v-else-if="!filteredMedicines.length" class="section-card">{{ medicines.length ? '药箱内没有匹配药品，可点击检索查询已审核知识。' : '药箱为空，请手动录入或拍照识别。' }}</view>
-    <view v-if="inspectionError" class="section-card">{{ inspectionError }}<button @click="loadMedicines">重试核查</button></view>
-    <view class="medicine-card" v-for="item in filteredMedicines" :key="item.id">
+    <view v-if="loading" class="section-card watercolor-card art-list">正在加载药箱…</view>
+    <view v-else-if="loadError" class="section-card watercolor-card art-list">{{ loadError }}<button @click="loadMedicines">重新加载</button></view>
+    <view v-else-if="!filteredMedicines.length" class="section-card watercolor-card art-list">{{ medicines.length ? '药箱内没有匹配药品，可点击检索查询已审核知识。' : '药箱为空，请手动录入或拍照识别。' }}</view>
+    <view v-if="inspectionError" class="section-card watercolor-card art-list">{{ inspectionError }}<button @click="loadMedicines">重试核查</button></view>
+    <view class="medicine-card watercolor-card art-list" v-for="item in filteredMedicines" :key="item.id">
+      <view class="med-thumbnail"><MedicinePhoto :src="item.imagePath || item.image_path || ''" compact /></view>
       <view class="med-body">
-        <MedicinePhoto :src="item.imagePath || item.image_path || ''" />
-        <view class="med-title-row"><text class="med-name">{{ item.name }}</text><text class="stock-tag">{{ stockLabel(item) }}</text></view>
+        <view class="med-title-row"><text class="med-name">{{ item.name }}</text><text class="stock-tag" :class="item.stock_verified && item.stock_unit ? 'green' : 'amber'">{{ stockLabel(item) }}</text></view>
         <text class="med-desc">{{ item.specification || item.dose || '规格／用法用量未填写' }}</text>
-        <text class="expire-date">有效期至：{{ item.expire || '未填写，待核对' }}</text>
+        <view class="expire-date" :class="{ 'expiry-warning': !item.expire || hasExpiryRisk(item) }"><image class="expiry-icon" :src="!item.expire || hasExpiryRisk(item) ? '/static/icons/dashboard/clock.png' : '/static/icons/dashboard/clock-neutral.png'" mode="aspectFit" /><text>有效期至：{{ item.expire || '未填写，待核对' }}</text></view>
         <text v-if="item.stock_verified === false || !item.stock_unit" class="verify-hint">库存数量尚未核实</text>
         <view v-for="(finding, index) in findingsFor(item)" :key="index" class="risk-row"><text class="risk-text">{{ finding.message }}</text></view>
         <text v-if="!inspectionError && !loading && !findingsFor(item).length" class="med-desc">库存与有效期核查未发现提醒</text>
         <text v-if="inspectionError" class="verify-hint">核查状态未知，请重试</text>
         <view class="med-actions">
-          <button class="med-action primary" @click="goDetail(item)">详情／补库存</button>
           <button class="med-action" @click="goDetail(item)">说明书资料</button>
+          <button class="med-action primary" @click="goDetail(item)">补库存</button>
         </view>
       </view>
     </view>
@@ -117,8 +115,8 @@ export default {
       cabinetFindings: [], medicines: [], loading: false, loadError: '', inspectionError: '',
       query: '', searching: false, searchState: '', searchMessage: '', searchResults: [], searchVersion: 0,
       filter: 'all', sort: 'expiry',
-      filterOptions: [{ value: 'all', label: '全部' }, { value: 'expired', label: '已过期' }, { value: 'expiring', label: '临期' }, { value: 'low_stock', label: '低库存' }, { value: 'stock_unverified', label: '库存待核对' }],
-      sortOptions: [{ value: 'expiry', label: '有效期从早到晚' }, { value: 'name', label: '药品名称' }, { value: 'stock', label: '库存从少到多' }]
+      filterOptions: [{ value: 'all', label: '全部' }, { value: 'expiry_risk', label: '临期/过期' }, { value: 'low_stock', label: '低库存' }, { value: 'stock_unverified', label: '待核对' }],
+      sortOptions: [{ value: 'expiry', label: '按有效期' }, { value: 'name', label: '按药名' }, { value: 'stock', label: '按库存' }]
     }
   },
   computed: {
@@ -130,15 +128,23 @@ export default {
     },
     filteredMedicines() {
       const q = this.query.trim().toLowerCase()
-      const items = this.medicines.filter(item => (!q || [item.name, item.specification, item.manufacturer].some(value => (value || '').toLowerCase().includes(q))) && (this.filter === 'all' || this.findingsFor(item).some(finding => finding.code === this.filter)))
+      const items = this.medicines.filter(item => (!q || [item.name, item.specification, item.manufacturer].some(value => (value || '').toLowerCase().includes(q))) && this.matchesFilter(item))
       return items.sort((a, b) => this.sort === 'name' ? a.name.localeCompare(b.name) : this.sort === 'stock' ? a.stock - b.stock : (a.expire || '9999').localeCompare(b.expire || '9999'))
     },
-    filterLabel() { return this.filterOptions.find(item => item.value === this.filter).label },
-    sortLabel() { return this.sortOptions.find(item => item.value === this.sort).label }
+    sortIndex() { return this.sortOptions.findIndex(item => item.value === this.sort) }
   },
   methods: {
     setFilter(value) {
       this.filter = value
+    },
+    hasExpiryRisk(item) {
+      return this.findingsFor(item).some(finding => ['expired', 'expiring'].includes(finding.code))
+    },
+    matchesFilter(item) {
+      if (this.filter === 'all') return true
+      if (this.filter === 'expiry_risk') return this.hasExpiryRisk(item)
+      if (this.filter === 'stock_unverified') return item.stock_verified === false || !item.stock_unit
+      return this.findingsFor(item).some(finding => finding.code === this.filter)
     },
     stockLabel(item) {
       return item.stock_verified && item.stock_unit ? `${item.stock} ${item.stock_unit}` : '库存待核对（旧比例不可换算）'
@@ -217,14 +223,14 @@ export default {
 
 <style scoped>
 .knowledge-result { margin-top: 24rpx; padding-top: 20rpx; border-top: 1rpx solid #DDE7E1; }
-.page-container { min-height: 100vh; background: #F4F7F5; }
+.page-container { min-height: 100vh; }
 .custom-nav { position: fixed; top: 0; left: 0; right: 0; z-index: 999; background: rgba(244, 247, 245, 0.92); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-bottom: 1rpx solid #DDE7E1; }
 .status-bar { height: var(--status-bar-height); }
 .nav-content { height: 100rpx; padding: 0 32rpx; display: flex; align-items: center; justify-content: center; position: relative; }
 .nav-title { position: absolute; left: 50%; transform: translateX(-50%); font-size: 36rpx; font-weight: 700; color: #17231F; }
 .nav-actions { display: flex; gap: 20rpx; align-items: center; }
 .nav-icon { width: 68rpx; height: 68rpx; border-radius: 50%; background: rgba(56, 189, 248, 0.12); display: flex; align-items: center; justify-content: center; font-size: 32rpx; border: 1rpx solid rgba(56, 189, 248, 0.2); }
-.page-content { padding: 32rpx; padding-top: calc(var(--status-bar-height) + 100rpx + 16rpx); padding-bottom: 170rpx; }
+.page-content { padding: 32rpx; padding-top: 20rpx; padding-bottom: 170rpx; }
 .cabinet-summary { display: flex; align-items: center; justify-content: space-between; padding: 28rpx 24rpx; margin-bottom: 24rpx; background: #FFFFFF; border: 1rpx solid #DDE7E1; border-radius: 16rpx; }
 .summary-main, .summary-risk { display: flex; flex-direction: column; gap: 8rpx; }
 .summary-risk { min-width: 100rpx; }
@@ -235,12 +241,12 @@ export default {
 .pending-count { color: #B96B25; }
 .summary-divider { height: 62rpx; border-left: 1rpx solid #DDE7E1; }
 .risk-summary { padding: 22rpx 24rpx; margin-bottom: 24rpx; border-left: 6rpx solid #D88936; background: #FFF7EB; color: #805019; font-size: 23rpx; line-height: 1.5; }
-.risk-summary-title { display: block; margin-bottom: 8rpx; font-size: 25rpx; font-weight: 700; }
+.risk-summary-title { display: flex; align-items: center; gap: 8rpx; margin-bottom: 8rpx; font-size: 25rpx; font-weight: 700; }
+.risk-summary-icon { width: 32rpx; height: 32rpx; flex-shrink: 0; }
 .risk-summary-row { margin-top: 4rpx; }
 .risk-summary-more { display: block; margin-top: 8rpx; color: #986B37; }
 .risk-summary.unavailable { border-color: #B96B25; }
 .search-box { margin-top: 32rpx; height: 92rpx; padding: 0 28rpx; display: flex; align-items: center; gap: 16rpx; border-radius: 18rpx; background: #FFFFFF; border: 1rpx solid #DDE7E1; box-shadow: 0 8rpx 20rpx rgba(31, 72, 55, 0.04); }
-.search-icon { font-size: 30rpx; opacity: 0.5; }
 .search-input { flex: 1; font-size: 28rpx; color: #17231F; }
 .med-entry-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16rpx; margin-top: 28rpx; }
 .entry-card { min-height: 140rpx; padding: 24rpx 16rpx; border-radius: 18rpx; background: #FFFFFF; box-sizing: border-box; border: 1rpx solid #DDE7E1; box-shadow: 0 8rpx 20rpx rgba(31, 72, 55, 0.04); }.entry-card.primary { background: #F0FAF6; border-color: #BFE3D6; }.entry-icon { display: block; width: 36rpx; height: 36rpx; }.entry-title { display: block; margin-top: 12rpx; font-size: 24rpx; line-height: 1.3; color: #17231F; font-weight: 700; }.entry-desc { display: block; margin-top: 10rpx; font-size: 22rpx; color: #71817A; line-height: 1.3; }
@@ -276,7 +282,6 @@ export default {
 .med-action { flex: 1; height: 68rpx; line-height: 68rpx; border-radius: 14rpx; border: none; background: #F4F7F5; color: #50605A; font-size: 24rpx; border: 1rpx solid #DDE7E1; }
 .med-action.primary { background: #E1F3ED; color: #0E9F8E; font-weight: 700; border-color: #BFE3D6; }
 
-.page-container { background: #F7F8F4; }
 .custom-nav { background: rgba(247, 248, 244, 0.94); border-color: #E6E8DF; }
 .nav-title, .section-title, .med-name { color: #173F35; }
 .page-content { padding-left: 28rpx; padding-right: 28rpx; }
@@ -293,4 +298,65 @@ export default {
 .stock-tag.green { color: #347C63; background: #E7F2EA; }
 .stock-tag.amber { color: #9A6922; background: #F9EBCF; }
 .med-action.primary { color: #FFFFFF; background: #1E7765; border-color: #1E7765; }
+.custom-nav { background: linear-gradient(115deg, #0B594F, #14796E); border: 0; }
+.nav-title { color: #FFFFFF; }
+.page-content { padding: 20rpx 24rpx 150rpx; }
+.page-content { padding-top: 20rpx; }
+.cabinet-summary { padding: 20rpx 12rpx; margin-bottom: 16rpx; }
+.summary-main, .summary-risk { flex: 1; text-align: center; }
+.summary-label { color: #233D36; font-size: 23rpx; font-weight: 600; }
+.summary-count { color: #0D786D; font-size: 46rpx; }
+.risk-count { color: #B64E14; }
+.pending-count { color: #996008; }
+.risk-summary { padding: 16rpx 22rpx; margin-bottom: 18rpx; border: 0; border-radius: 22rpx; background: #FCEAC9; color: #754612; }
+.search-box { height: 76rpx; margin: 0; padding: 0 8rpx 0 26rpx; gap: 14rpx; }
+.search-icon { width: 34rpx; height: 34rpx; flex-shrink: 0; }
+.search-input { min-width: 0; font-size: 24rpx; }
+.search-button { flex-shrink: 0; margin: 0; background: #117A6F; color: #FFFFFF; border-radius: 999rpx; }
+.search-button[disabled] { background: #E4F0EB; color: #496960; }
+.med-entry-grid { gap: 12rpx; margin-top: 16rpx; }
+.entry-card { min-height: 128rpx; padding: 16rpx 8rpx; text-align: center; }
+.entry-card.primary { background: #D9EFE9; }
+.entry-icon { width: 44rpx; height: 44rpx; margin: 0 auto; }
+.entry-title { margin-top: 7rpx; }
+.entry-desc { margin-top: 4rpx; color: #50645D; }
+.inventory-toolbar { display: flex; align-items: center; gap: 10rpx; margin-top: 18rpx; }
+.filter-scroll { flex: 1; min-width: 0; width: 0; white-space: nowrap; }
+.filter-options { display: inline-flex; gap: 4rpx; }
+.filter-pill, .sort-trigger { padding: 14rpx 12rpx; font-size: 23rpx; color: #405850; white-space: nowrap; }
+.filter-pill.selected { border-radius: 999rpx; background: #0D665A; color: #FFFFFF; font-weight: 700; }
+.sort-trigger { border-left: 1rpx solid #DDE7E1; }
+.list-head { margin: 16rpx 4rpx 0; flex-wrap: wrap; gap: 4rpx 12rpx; }
+.list-head .section-title { font-size: 25rpx; }
+.section-subtitle { font-size: 21rpx; }
+.medicine-card { align-items: flex-start; gap: 18rpx; margin-top: 14rpx; padding: 16rpx; }
+.med-thumbnail { flex: 0 0 154rpx; }
+.med-body { min-width: 0; }
+.med-title-row { flex-wrap: wrap; justify-content: flex-start; align-items: center; gap: 5rpx 9rpx; }
+.med-name { font-size: 28rpx; overflow-wrap: anywhere; }
+.stock-tag { max-width: 100%; box-sizing: border-box; padding: 4rpx 10rpx; font-size: 20rpx; }
+.med-desc, .expire-date, .verify-hint, .risk-text { font-size: 22rpx; line-height: 1.45; }
+.expire-date, .sort-trigger { display: flex; align-items: center; gap: 6rpx; }
+.expiry-icon, .sort-chevron { width: 24rpx; height: 24rpx; flex-shrink: 0; }
+.sort-chevron { transform: rotate(90deg); }
+.expiry-warning, .risk-text { color: #9A4E0C; }
+.med-actions { justify-content: flex-end; flex-wrap: wrap; gap: 10rpx; margin-top: 14rpx; }
+.med-action { flex: none; margin: 0; padding: 0 18rpx; height: 60rpx; line-height: 58rpx; border-radius: 999rpx; background: #FFFFFF; color: #166D5D; border: 1rpx solid #166D5D; font-size: 22rpx; }
+.cabinet-summary, .risk-summary, .search-box, .entry-card, .entry-card.primary, .section-card, .medicine-card {
+  background: #FFFFFF;
+  border: 1rpx solid var(--glass-edge);
+  box-shadow: var(--glass-shadow);
+}
+.risk-summary { background: #FFF0E6; color: var(--glass-coral); }
+.risk-count { color: var(--glass-coral); }
+.pending-count { color: #1A6C9B; }
+.entry-card.primary { background: #E6F4EE; }
+.entry-ai { background: #E6F2F8; }
+.entry-plan { background: #FFF0DC; }
+.entry-ai .entry-title { color: #16567D; }
+.entry-plan .entry-title { color: #8D4719; }
+.search-button, .filter-pill.selected, .med-action.primary { background: var(--glass-teal); }
+.filter-pill:not(.selected) { background: #FFFFFF; border-radius: 999rpx; }
+.med-action { color: var(--glass-teal); border-color: var(--glass-teal); background: #FFFFFF; }
+.med-action.primary { color: #FFF; border-color: var(--glass-teal); }
 </style>

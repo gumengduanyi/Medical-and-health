@@ -1,4 +1,5 @@
-.page-container { min-height: 100vh; background: #F4F7F5; }
+.page-container { position: relative; min-height: 100vh; background: #F7F5EE; }
+.page-container > .app-header, .page-container > .page-content { position: relative; z-index: 1; }
 .custom-nav { position: fixed; top: 0; left: 0; right: 0; z-index: 999; background: rgba(244, 247, 245, 0.92); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-bottom: 1rpx solid #DDE7E1; }
 .status-bar { height: var(--status-bar-height); }
 .nav-content { height: 100rpx; padding: 0 32rpx; display: flex; align-items: center; justify-content: space-between; }
@@ -6,7 +7,7 @@
 .nav-back-icon { font-size: 56rpx; color: #17231F; font-weight: 300; line-height: 1; }
 .nav-placeholder { width: 60rpx; }
 .nav-title { position: absolute; left: 50%; transform: translateX(-50%); font-size: 36rpx; font-weight: 700; color: #17231F; }
-.page-content { padding: 32rpx; padding-top: calc(var(--status-bar-height) + 100rpx + 32rpx); padding-bottom: 80rpx; }
+.page-content { padding: 24rpx 28rpx 80rpx; }
 .page-content.with-action-bar { padding-bottom: 190rpx; }
 .page-desc { display: block; font-size: 26rpx; color: #71817A; line-height: 1.6; }
 

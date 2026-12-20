@@ -1,22 +1,15 @@
 <template>
-  <view class="page-container">
-    <view class="custom-nav">
-      <view class="status-bar"></view>
-      <view class="nav-content">
-        <view class="nav-back" hover-class="nav-back-hover" @tap.stop="goBack"><text class="nav-back-icon">‹</text></view>
-        <text class="nav-title">电子报告</text>
-        <view class="nav-action" @click="removeReport">删除</view>
-      </view>
-    </view>
+  <view class="page-container watercolor-page page-records">
+    <app-header title="电子报告" back action="删除" danger @back="goBack" @action="removeReport" />
 
     <view class="page-content">
-      <view v-if="loading" class="state-card">正在加载报告…</view>
-      <view v-else-if="loadError" class="state-card">
+      <view v-if="loading" class="state-card watercolor-card art-notice">正在加载报告…</view>
+      <view v-else-if="loadError" class="state-card watercolor-card art-notice">
         <text>{{ loadError }}</text>
         <button @click="load">重试</button>
       </view>
       <template v-else-if="report">
-        <view class="report-heading">
+        <view class="report-heading watercolor-card art-list">
           <view class="report-title-row">
             <view class="report-title-copy">
               <text class="report-title">{{ report.name }}</text>
@@ -27,7 +20,7 @@
           <text v-if="report.remark" class="report-remark">{{ report.remark }}</text>
         </view>
 
-        <view class="section-card">
+        <view class="section-card watercolor-card art-list">
           <view class="section-heading"><text class="section-title">识别结果</text><text class="result-count">{{ report.items?.length || 0 }} 项</text></view>
           <scroll-view v-if="report.items && report.items.length" class="table-scroll" scroll-x="true" show-scrollbar="false">
             <view class="report-table">
@@ -50,14 +43,14 @@
           <text v-else class="empty-copy">这份报告没有结构化识别结果，请查看原始附件或重新识别。</text>
         </view>
 
-        <view v-if="images.length" class="section-card">
+        <view v-if="images.length" class="section-card watercolor-card art-list">
           <text class="section-title">报告原图</text>
           <view class="attachment-grid">
             <image v-for="(image, index) in images" :key="image.url || index" class="report-image" :src="image.localPath || image.url" mode="aspectFill" @click="previewImage(index)" />
           </view>
         </view>
 
-        <view v-if="files.length" class="section-card">
+        <view v-if="files.length" class="section-card watercolor-card art-list">
           <text class="section-title">报告附件</text>
           <view v-for="(file, index) in files" :key="file.url || index" class="file-row" @click="openFile(file)">
             <text>{{ file.name || '报告附件' }}</text>
@@ -164,8 +157,9 @@ export default {
 </script>
 
 <style scoped>
-.page-container { min-height: 100vh; background: #F4F7F5; }
-.custom-nav { position: fixed; top: 0; left: 0; right: 0; z-index: 999; background: rgba(244,247,245,.96); border-bottom: 1rpx solid #DDE7E1; }
+.page-container { position: relative; min-height: 100vh; background: #F7F5EE; }
+.page-container > app-header, .page-container > .page-content { position: relative; z-index: 1; }
+.custom-nav { position: fixed; top: 0; left: 0; right: 0; z-index: 999; background: rgba(247,245,238,.32); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-bottom: 1rpx solid rgba(15,82,75,.08); }
 .status-bar { height: var(--status-bar-height); }
 .nav-content { position: relative; height: 100rpx; display: flex; align-items: center; justify-content: center; padding: 0 32rpx; }
 .nav-back { position: absolute; left: 16rpx; z-index: 2; width: 88rpx; height: 88rpx; display: flex; align-items: center; justify-content: center; }
@@ -173,7 +167,7 @@ export default {
 .nav-back-icon { font-size: 56rpx; color: #17231F; line-height: 1; }
 .nav-title { font-size: 34rpx; color: #17231F; font-weight: 700; }
 .nav-action { position: absolute; right: 28rpx; padding: 18rpx 12rpx; color: #B9473E; font-size: 25rpx; }
-.page-content { padding: calc(var(--status-bar-height) + 120rpx) 28rpx 48rpx; }
+.page-content { padding: 20rpx 28rpx 48rpx; }
 .report-heading, .section-card, .state-card { margin-bottom: 22rpx; padding: 28rpx; border-radius: 20rpx; background: #FFFFFF; border: 1rpx solid #DDE7E1; }
 .report-title-row { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; }
 .report-title-copy { flex: 1; min-width: 0; }
@@ -204,4 +198,5 @@ export default {
 .file-row { display: flex; justify-content: space-between; padding: 20rpx 0; border-top: 1rpx solid #E8F1ED; color: #42524C; font-size: 24rpx; }
 .file-action { color: #0E7F72; }
 .state-card { color: #71817A; text-align: center; }
+.report-heading, .section-card, .state-card { border-radius: 22rpx; box-shadow: 0 12rpx 28rpx rgba(23, 63, 53, 0.05); }
 </style>

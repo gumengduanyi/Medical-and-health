@@ -18,7 +18,7 @@ function load(file, deps = {}) {
     API_CONFIG: deps.API_CONFIG || { baseURL: 'http://localhost:8000/api' },
     uploadPhoto: deps.uploadPhoto, uploadReportFile: deps.uploadReportFile }
   vm.runInNewContext(attachmentsSource, attachmentsContext)
-  const ctx = { module: { exports: {} }, uni: {}, FloatingAction: {}, MedicinePhoto: {}, OcrRegionCandidates: {}, LeafletUsageFallback: {},
+  const ctx = { module: { exports: {} }, uni: {}, FloatingAction: {}, MedicinePhoto: {}, MetricSparkline: {}, ProgressRing: {}, OcrRegionCandidates: {}, LeafletUsageFallback: {},
     leafletUsage: mixinContext.module.exports, reportAttachments: attachmentsContext.module.exports, setTimeout, ...deps }
   vm.runInNewContext(script, ctx)
   const def = ctx.module.exports
@@ -110,12 +110,18 @@ test('empty cabinet, local filtering and quantity without percentage truncation'
 })
 test('cabinet summary counts expiry risks and unverified inventory', () => {
   const x = load(cabinet)
-  x.medicines = [{ stock_verified: false, stock_unit: '' }, { stock_verified: true, stock_unit: '片' }]
-  x.cabinetFindings = [{ code: 'expired' }, { code: 'expiring' }, { code: 'low_stock' }]
+  x.medicines = [
+    { id: 'a', stock_verified: false, stock_unit: '' },
+    { id: 'b', stock_verified: true, stock_unit: '片' },
+    { id: 'c', stock_verified: true, stock_unit: '粒' }
+  ]
+  x.cabinetFindings = [{ id: 'a', code: 'expired' }, { id: 'b', code: 'expiring' }, { id: 'c', code: 'low_stock' }]
   assert.equal(x.riskCount, 2)
   assert.equal(x.unverifiedCount, 1)
-  x.setFilter('expired')
-  assert.equal(x.filter, 'expired')
+  x.setFilter('expiry_risk')
+  assert.deepEqual(Array.from(x.filteredMedicines, item => item.id), ['a', 'b'])
+  x.setFilter('stock_unverified')
+  assert.deepEqual(Array.from(x.filteredMedicines, item => item.id), ['a'])
 })
 test('inspection failure preserves loaded list', async () => {
   const x = load(cabinet, { getMedicines: async () => [{ id: 'a' }], inspectCabinet: async () => { throw Error('offline') } })
@@ -471,7 +477,7 @@ test('conflicting scan surfaces a warning instead of a success toast', async () 
 
 test('medicine form hides duplicate preview and selects unit alongside quantity', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', form), 'utf8')
-  assert.match(source, /class="result-card" v-if="scanResult && !isMedicineMode"/)
+  assert.match(source, /class="result-card(?: [^"]+)?" v-if="scanResult && !isMedicineMode"/)
   assert.match(source, /class="stock-input-row"><input v-model="medicine.stock"[^>]*><picker class="stock-unit-picker"/)
   assert.doesNotMatch(source, /<text class="medicine-form-label">(?:批准文号|批号|库存单位)<\/text>/)
   assert.doesNotMatch(source, /medicine-source-preview/)

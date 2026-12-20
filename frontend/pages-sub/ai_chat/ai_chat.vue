@@ -1,23 +1,16 @@
 <template>
-  <view class="page-container">
-    <view class="custom-nav">
-      <view class="status-bar"></view>
-      <view class="nav-content">
-        <view class="nav-back" @click="goBack"><text class="nav-back-icon">‹</text></view>
-        <text class="nav-title">AI 健康问答</text>
-        <text class="new-chat" @click="clearConversation">清空</text>
-      </view>
-    </view>
+  <view class="page-container watercolor-page page-home">
+    <app-header title="AI 健康问答" back action="清空" @back="goBack" @action="clearConversation" />
 
     <view class="page-content">
-    <view class="chat-card">
+    <view class="chat-card watercolor-card art-list">
       <text v-if="sessionError" class="care-warning">{{ sessionError }}</text>
       <view v-if="!messages.length" class="chat-empty">可以直接提问，也可以选择下方问题开始对话。</view>
       <view v-for="item in messages" :key="item.id" class="chat-item" :class="item.role">
-        <view v-if="item.role === 'assistant'" class="avatar">AI</view>
+        <view v-if="item.role === 'assistant'" class="avatar assistant-avatar" aria-label="AI"><image src="/static/icons/dashboard/ai.png" mode="aspectFit" /></view>
         <view class="bubble" :class="{ 'user-bubble': item.role === 'user' }">
           <text v-if="!item.cards || !item.cards.length" class="bubble-text">{{ item.content }}</text>
-          <view v-for="(card, cardIndex) in item.cards || []" :key="`${item.id}-card-${cardIndex}`" class="answer-card" :class="{ warning: card.kind === 'warning' }">
+          <view v-for="(card, cardIndex) in item.cards || []" :key="`${item.id}-card-${cardIndex}`" class="answer-card watercolor-card art-list" :class="{ warning: card.kind === 'warning' }">
             <text class="card-heading">{{ card.title }}</text>
             <text selectable class="bubble-text">{{ card.text }}</text>
             <text v-if="card.source_ids && card.source_ids.length" class="source-domain">来源：{{ card.source_ids.join('、') }}</text>
@@ -195,21 +188,25 @@ export default {
 </script>
 
 <style scoped>
-.page-container { min-height: 100vh; background: #F4F7F5; }
+.page-container { position: relative; min-height: 100vh; background: #F7F5EE; }
+.page-container > app-header, .page-container > .page-content { position: relative; z-index: 1; }
+.page-container > .chat-input-row { z-index: 2; }
 .new-chat { color: #0E7F72; font-size: 25rpx; margin-left: auto; }
 .answer-card { padding: 16rpx 0; border-bottom: 1rpx solid #DDE7E1; }
 .answer-card.warning, .care-warning { color: #9B341D; background: #FFF1E8; padding: 16rpx; border-radius: 10rpx; }
 .card-heading { display: block; font-weight: 700; margin-bottom: 10rpx; }
 .followup-question { margin-top: 18rpx; padding: 16rpx; border: 1rpx solid #DDE7E1; border-radius: 10rpx; }
 .followup-question .chip { display: inline-block; margin-top: 10rpx; white-space: normal; }
-.custom-nav { position: fixed; top: 0; left: 0; right: 0; z-index: 999; background: rgba(244, 247, 245, 0.92); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-bottom: 1rpx solid #DDE7E1; }
+.custom-nav { position: fixed; top: 0; left: 0; right: 0; z-index: 999; background: rgba(247, 245, 238, 0.32); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-bottom: 1rpx solid rgba(15, 82, 75, 0.08); }
 .status-bar { height: var(--status-bar-height); }
 .nav-content { height: 100rpx; padding: 0 32rpx; display: flex; align-items: center; justify-content: space-between; }
 .nav-back { width: 60rpx; height: 60rpx; display: flex; align-items: center; justify-content: center; }
 .nav-back-icon { font-size: 56rpx; color: #17231F; font-weight: 300; line-height: 1; }
 .nav-placeholder { width: 60rpx; }
 .nav-title { position: absolute; left: 50%; transform: translateX(-50%); font-size: 36rpx; font-weight: 700; color: #17231F; }
-.page-content { padding: 32rpx; padding-top: calc(var(--status-bar-height) + 100rpx + 32rpx); padding-bottom: 150rpx; }
+.page-content { padding: 24rpx 28rpx calc(150rpx + env(safe-area-inset-bottom)); }
+.avatar.assistant-avatar { background: #087F71; }
+.assistant-avatar image { width: 36rpx; height: 36rpx; }
 
 .chat-card { padding: 32rpx; border-radius: 22rpx; background: #FFFFFF; border: 1rpx solid #DDE7E1; box-shadow: 0 10rpx 24rpx rgba(31, 72, 55, 0.05); }
 .chat-item { display: flex; gap: 16rpx; margin-bottom: 24rpx; }.chat-item.user { justify-content: flex-end; }.avatar { width: 64rpx; height: 64rpx; border-radius: 50%; background: #E1F3ED; color: #0E9F8E; display: flex; align-items: center; justify-content: center; font-size: 22rpx; font-weight: 700; flex-shrink: 0; }.user-avatar { background: #EEF2F0; color: #50605A; }
@@ -227,4 +224,5 @@ export default {
 .safety-note { display: block; margin-top: 12rpx; font-size: 21rpx; line-height: 1.4; color: #9AA8A1; }
 .question-chips { display: flex; flex-wrap: wrap; gap: 14rpx; margin: 18rpx 0 28rpx; }.chip { padding: 12rpx 20rpx; border-radius: 999rpx; background: #E1F3ED; color: #0E9F8E; font-size: 24rpx; border: 1rpx solid #BFE3D6; }
 .chat-input-row { position: fixed; left: 0; right: 0; bottom: 0; display: flex; gap: 14rpx; padding: 18rpx 28rpx calc(18rpx + env(safe-area-inset-bottom)); background: rgba(244, 247, 245, 0.96); border-top: 1rpx solid #DDE7E1; }.chat-input { flex: 1; height: 76rpx; padding: 0 22rpx; border-radius: 14rpx; background: #FFFFFF; border: 1rpx solid #DDE7E1; color: #17231F; font-size: 27rpx; }.send-btn { width: 120rpx; height: 76rpx; display: flex; align-items: center; justify-content: center; border-radius: 14rpx; background: #0E9F8E; color: #FFFFFF; font-size: 26rpx; font-weight: 700; }.send-btn.disabled { opacity: 0.5; }
+.chat-card { border-color: rgba(23, 63, 53, .08); }
 </style>

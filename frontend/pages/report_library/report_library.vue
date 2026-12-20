@@ -1,15 +1,9 @@
 <template>
-  <view class="page-container">
-    <view class="custom-nav">
-      <view class="status-bar"></view>
-      <view class="nav-content">
-        <view class="nav-back" @click="goBack"><text class="nav-back-icon">‹</text></view>
-        <text class="nav-title">报告库</text>
-      </view>
-    </view>
+  <view class="page-container watercolor-page page-records">
+    <app-header title="报告库" back @back="goBack" />
 
     <view class="page-content">
-      <view class="page-intro">
+      <view class="page-intro watercolor-card art-entry">
         <view>
           <text class="page-title">健康报告</text>
           <text class="page-subtitle">集中查看已保存的体检、化验和诊断资料</text>
@@ -17,16 +11,16 @@
         <text class="report-count">{{ reports.length }} 份</text>
       </view>
 
-      <view class="record-entry" @click="goOcrScan">
-        <view class="record-entry-icon"><image src="/static/icons/report.png" mode="aspectFit" /></view>
+      <view class="record-entry watercolor-card art-entry art-dark" @click="goOcrScan">
+        <view class="record-entry-icon"><image src="/static/icons/dashboard/scan.png" mode="aspectFit" /></view>
         <view class="record-entry-copy">
           <text class="record-entry-title">录入健康报告</text>
           <text class="record-entry-desc">识别体检报告、诊断记录和化验单</text>
         </view>
-        <image class="record-entry-arrow" src="/static/icons/arrow-right.png" mode="aspectFit" />
+        <image class="record-entry-arrow" src="/static/icons/dashboard/chevron.png" mode="aspectFit" />
       </view>
 
-      <view class="filter-block">
+      <view class="filter-block watercolor-card art-form">
         <text class="filter-label">时间范围</text>
         <view class="filter-row">
           <view
@@ -39,13 +33,13 @@
         </view>
       </view>
 
-      <view v-if="loading" class="empty-state"><text class="empty-title">正在加载报告…</text></view>
-      <view v-else-if="loadError" class="empty-state">
+      <view v-if="loading" class="empty-state watercolor-card art-notice"><text class="empty-title">正在加载报告…</text></view>
+      <view v-else-if="loadError" class="empty-state watercolor-card art-notice">
         <text class="empty-title">{{ loadError }}</text>
         <button @click="loadReports">重试</button>
       </view>
       <view v-else-if="filteredReports.length" class="report-list">
-        <view class="report-card" v-for="item in filteredReports" :key="item.id || item.title" @click="openReport(item)">
+        <view class="report-card watercolor-card art-list" v-for="item in filteredReports" :key="item.id || item.title" @click="openReport(item)">
           <view class="report-bar"></view>
           <view class="report-info">
             <view class="report-top">
@@ -55,10 +49,10 @@
             <text class="report-desc">{{ item.desc }}</text>
             <text class="report-date">{{ item.date }}</text>
           </view>
-          <image class="report-arrow" src="/static/icons/arrow-right.png" mode="aspectFit" />
+          <image class="report-arrow" src="/static/icons/dashboard/chevron.png" mode="aspectFit" />
         </view>
       </view>
-      <view v-else class="empty-state">
+      <view v-else class="empty-state watercolor-card art-notice">
         <text class="empty-title">这个时间范围内没有报告</text>
         <text class="empty-desc">可以切换时间范围，或录入一份新的健康报告</text>
       </view>
@@ -141,14 +135,15 @@ export default {
 </script>
 
 <style scoped>
-.page-container { min-height: 100vh; background: #F4F7F5; }
-.custom-nav { position: fixed; top: 0; left: 0; right: 0; z-index: 999; background: rgba(244, 247, 245, 0.92); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-bottom: 1rpx solid #DDE7E1; }
+.page-container { position: relative; min-height: 100vh; background: #F7F5EE; }
+.page-container > app-header, .page-container > .page-content { position: relative; z-index: 1; }
+.custom-nav { position: fixed; top: 0; left: 0; right: 0; z-index: 999; background: rgba(247, 245, 238, 0.32); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-bottom: 1rpx solid rgba(15, 82, 75, 0.08); }
 .status-bar { height: var(--status-bar-height); }
 .nav-content { height: 100rpx; padding: 0 32rpx; display: flex; align-items: center; justify-content: center; position: relative; }
 .nav-back { position: absolute; left: 32rpx; width: 60rpx; height: 60rpx; display: flex; align-items: center; justify-content: center; }
 .nav-back-icon { font-size: 56rpx; color: #17231F; font-weight: 300; line-height: 1; }
 .nav-title { position: absolute; left: 50%; transform: translateX(-50%); font-size: 36rpx; font-weight: 700; color: #17231F; }
-.page-content { padding: 32rpx; padding-top: calc(var(--status-bar-height) + 100rpx + 32rpx); padding-bottom: 170rpx; }
+.page-content { padding: 24rpx 28rpx 170rpx; }
 .page-intro { display: flex; align-items: flex-end; justify-content: space-between; gap: 20rpx; }
 .page-title { display: block; font-size: 40rpx; font-weight: 700; color: #17231F; }
 .page-subtitle { display: block; margin-top: 10rpx; font-size: 24rpx; line-height: 1.5; color: #71817A; }
@@ -178,4 +173,5 @@ export default {
 .empty-state { margin-top: 28rpx; padding: 64rpx 32rpx; border-radius: 20rpx; background: #FFFFFF; border: 1rpx solid #DDE7E1; text-align: center; }
 .empty-title { display: block; font-size: 30rpx; font-weight: 700; color: #17231F; }
 .empty-desc { display: block; margin-top: 12rpx; color: #71817A; font-size: 24rpx; line-height: 1.5; }
+.report-card, .empty-state { box-shadow: 0 12rpx 28rpx rgba(23, 63, 53, 0.05); border-radius: 22rpx; }
 </style>

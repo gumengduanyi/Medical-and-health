@@ -1,15 +1,9 @@
 <template>
-  <view class="page-container">
-    <view class="custom-nav">
-      <view class="status-bar"></view>
-      <view class="nav-content">
-        <view class="nav-back" hover-class="nav-back-hover" @tap.stop="goBack"><text class="nav-back-icon">‹</text></view>
-        <text class="nav-title">诊疗记录</text>
-      </view>
-    </view>
+  <view class="page-container watercolor-page page-records">
+    <app-header title="诊疗记录" back @back="goBack" />
 
     <view class="page-content">
-      <view class="page-intro">
+      <view class="page-intro watercolor-card art-entry">
         <view>
           <text class="page-title">就诊时间线</text>
           <text class="page-subtitle">记录每次就诊、诊断和医生建议</text>
@@ -17,11 +11,11 @@
         <text class="record-count">{{ visits.length }} 次</text>
       </view>
 
-      <view class="add-visit" @click="openForm()"><text>＋ 新增诊疗记录</text></view>
+      <view class="add-visit watercolor-card art-entry" @click="openForm()"><text>＋ 新增诊疗记录</text></view>
 
-      <view v-if="loadError" class="empty-state"><text>{{ loadError }}</text><button @click="loadVisits">重试</button></view>
+      <view v-if="loadError" class="empty-state watercolor-card art-notice"><text>{{ loadError }}</text><button @click="loadVisits">重试</button></view>
 
-      <view class="filter-block">
+      <view class="filter-block watercolor-card art-form">
         <text class="filter-label">时间范围</text>
         <view class="filter-row">
           <view
@@ -34,14 +28,14 @@
         </view>
       </view>
 
-      <view v-if="loading" class="empty-state"><text class="empty-title">正在加载诊疗记录…</text></view>
+      <view v-if="loading" class="empty-state watercolor-card art-notice"><text class="empty-title">正在加载诊疗记录…</text></view>
       <view v-else-if="filteredVisits.length" class="timeline">
         <view class="timeline-item" v-for="(item, index) in filteredVisits" :key="item.id">
           <view class="timeline-track">
             <view class="timeline-dot"></view>
             <view v-if="index < filteredVisits.length - 1" class="timeline-line"></view>
           </view>
-          <view class="visit-card">
+          <view class="visit-card watercolor-card art-list">
             <text class="visit-date">{{ item.visit_date || item.visitDate }}</text>
             <text class="visit-title">{{ item.diagnosis }}</text>
             <text v-if="item.symptoms" class="visit-desc">主诉：{{ item.symptoms }}</text>
@@ -53,7 +47,7 @@
           </view>
         </view>
       </view>
-      <view v-else-if="!loadError" class="empty-state">
+      <view v-else-if="!loadError" class="empty-state watercolor-card art-notice">
         <text class="empty-title">当前账号暂无诊疗记录</text>
         <text class="empty-desc">可新增就诊信息；示例演示数据仅在测试账号下显示。</text>
       </view>
@@ -143,15 +137,16 @@ export default {
 </script>
 
 <style scoped>
-.page-container { min-height: 100vh; background: #F4F7F5; }
-.custom-nav { position: fixed; top: 0; left: 0; right: 0; z-index: 999; background: rgba(244, 247, 245, 0.92); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-bottom: 1rpx solid #DDE7E1; }
+.page-container { position: relative; min-height: 100vh; background: #F7F5EE; }
+.page-container > app-header, .page-container > .page-content { position: relative; z-index: 1; }
+.custom-nav { position: fixed; top: 0; left: 0; right: 0; z-index: 999; background: rgba(247, 245, 238, 0.32); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-bottom: 1rpx solid rgba(15, 82, 75, 0.08); }
 .status-bar { height: var(--status-bar-height); }
 .nav-content { height: 100rpx; padding: 0 32rpx; display: flex; align-items: center; justify-content: center; position: relative; }
 .nav-back { position: absolute; left: 20rpx; width: 88rpx; height: 88rpx; display: flex; align-items: center; justify-content: center; z-index: 2; }
 .nav-back-hover { opacity: 0.65; }
 .nav-back-icon { font-size: 56rpx; color: #17231F; font-weight: 300; line-height: 1; }
 .nav-title { position: absolute; left: 50%; transform: translateX(-50%); font-size: 36rpx; font-weight: 700; color: #17231F; }
-.page-content { padding: 32rpx; padding-top: calc(var(--status-bar-height) + 100rpx + 32rpx); padding-bottom: 170rpx; }
+.page-content { padding: 24rpx 28rpx 170rpx; }
 .page-intro { display: flex; align-items: flex-end; justify-content: space-between; gap: 20rpx; }
 .page-title { display: block; font-size: 40rpx; font-weight: 700; color: #17231F; }
 .page-subtitle { display: block; margin-top: 10rpx; font-size: 24rpx; line-height: 1.5; color: #71817A; }
@@ -176,4 +171,5 @@ export default {
 .empty-state { margin-top: 28rpx; padding: 64rpx 32rpx; border-radius: 20rpx; background: #FFFFFF; border: 1rpx solid #DDE7E1; text-align: center; }
 .empty-title { display: block; font-size: 30rpx; font-weight: 700; color: #17231F; }
 .empty-desc { display: block; margin-top: 12rpx; color: #71817A; font-size: 24rpx; line-height: 1.5; }
+.visit-card, .empty-state { box-shadow: 0 12rpx 28rpx rgba(23, 63, 53, 0.05); border-radius: 22rpx; }
 </style>

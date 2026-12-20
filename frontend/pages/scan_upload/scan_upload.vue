@@ -1,18 +1,11 @@
 <template>
-  <view class="page-container">
-    <view class="custom-nav">
-      <view class="status-bar"></view>
-      <view class="nav-content">
-        <view class="nav-back" @click="goBack"><text class="nav-back-icon">‹</text></view>
-        <text class="nav-title">拍照上传</text>
-        <view class="nav-placeholder"></view>
-      </view>
-    </view>
+  <view class="page-container watercolor-page page-records">
+    <app-header title="拍照上传" back @back="goBack" />
 
     <view class="page-content">
       <text class="page-desc">拍摄或选择健康资料图片，上传后可在当前账号下预览。需要结构化识别时，请从报告库或药箱入口录入。</text>
 
-      <view class="upload-section">
+      <view class="upload-section watercolor-card art-entry">
         <view class="upload-button" @click="openPicker">
           <text class="upload-button-icon">＋</text>
           <text class="upload-button-text">选择图片上传</text>
@@ -23,7 +16,7 @@
         <text v-if="uploadedUrl" class="upload-link" @click="previewUploaded">查看已上传图片</text>
       </view>
 
-      <view class="steps-section">
+      <view class="steps-section watercolor-card art-list">
         <text class="section-title">上传流程</text>
         <view v-for="(step, index) in steps" :key="step" class="step-row">
           <text class="step-number">{{ index + 1 }}</text>
@@ -166,15 +159,16 @@ export default {
 </script>
 
 <style scoped>
-.page-container { min-height: 100vh; background: #F4F7F5; }
-.custom-nav { position: fixed; top: 0; left: 0; right: 0; z-index: 999; background: rgba(244, 247, 245, 0.92); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-bottom: 1rpx solid #DDE7E1; }
+.page-container { position: relative; min-height: 100vh; background: #F7F5EE; }
+.page-container > app-header, .page-container > .page-content { position: relative; z-index: 1; }
+.custom-nav { position: fixed; top: 0; left: 0; right: 0; z-index: 999; background: rgba(247, 245, 238, 0.32); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-bottom: 1rpx solid rgba(15, 82, 75, 0.08); }
 .status-bar { height: var(--status-bar-height); }
 .nav-content { height: 100rpx; padding: 0 32rpx; display: flex; align-items: center; justify-content: space-between; }
 .nav-back { width: 60rpx; height: 60rpx; display: flex; align-items: center; justify-content: center; }
 .nav-back-icon { font-size: 56rpx; color: #17231F; font-weight: 300; line-height: 1; }
 .nav-placeholder { width: 60rpx; }
 .nav-title { position: absolute; left: 50%; transform: translateX(-50%); font-size: 36rpx; font-weight: 700; color: #17231F; }
-.page-content { padding: 32rpx; padding-top: calc(var(--status-bar-height) + 100rpx + 32rpx); padding-bottom: 80rpx; }
+.page-content { padding: 24rpx 28rpx 80rpx; }
 .page-desc { display: block; font-size: 26rpx; color: #71817A; line-height: 1.6; }
 
 .upload-section { margin-top: 32rpx; display: flex; flex-direction: column; align-items: center; padding: 48rpx 32rpx; border-radius: 22rpx; background: #FFFFFF; border: 1rpx solid #DDE7E1; box-shadow: 0 10rpx 24rpx rgba(31, 72, 55, 0.05); }

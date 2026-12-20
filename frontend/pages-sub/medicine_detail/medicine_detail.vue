@@ -1,10 +1,11 @@
 <template>
-  <view class="page">
-    <button size="mini" @click="goBack">返回药箱</button>
-    <view v-if="loading" class="card">正在加载…</view>
-    <view v-else-if="error" class="card">{{ error }}<button @click="load">重试</button></view>
+  <view class="page watercolor-page page-cabinet">
+    <app-header title="药品详情" back @back="goBack" />
+    <view class="page-content">
+    <view v-if="loading" class="card watercolor-card art-list">正在加载…</view>
+    <view v-else-if="error" class="card watercolor-card art-list">{{ error }}<button @click="load">重试</button></view>
     <template v-else-if="medicine">
-      <view class="card">
+      <view class="card watercolor-card art-list">
         <text class="title">{{ medicine.name }}</text>
         <MedicinePhoto :src="medicine.imagePath || medicine.image_path || ''" />
         <text>用法用量：{{ medicine.dose || '未填写' }}</text>
@@ -19,13 +20,13 @@
         <button :disabled="busy" @click="createBatch">新建批次</button>
         <button :disabled="busy" @click="deleteMedicine">删除药品</button>
       </view>
-      <view class="card">
+      <view class="card watercolor-card art-list">
         <text class="title">当前批次补库存</text>
         <text>仅增加当前批次库存，必须使用相同单位、规格和有效期。要录入不同有效期或批号，请使用“新建批次”，不会覆盖当前批次。</text>
         <input v-model="quantity" type="number" :placeholder="verifiedStock ? '增加数量（' + medicine.stock_unit + '）' : '请先编辑核对库存和单位'" />
         <button :disabled="busy || !verifiedStock" @click="restock">确认累加库存</button>
       </view>
-      <view class="card">
+      <view class="card watercolor-card art-list">
         <text class="title">库存流水与盘点</text>
         <picker :range="movementOptions" range-key="label" @change="movementKind = movementOptions[Number($event.detail.value)].value"><view>操作：{{ movementLabel }}</view></picker>
         <input v-model="movementQuantity" type="number" :placeholder="movementKind === 'stocktake' ? '盘点后实际剩余数量（允许0）' : '本次变动数量（正整数）'" />
@@ -38,7 +39,7 @@
           <button v-if="!entry.undone && entry.kind !== 'undo'" :disabled="busy" @click="undo(entry)">撤销该笔（后端校验能否安全撤销）</button>
         </view>
       </view>
-      <view class="card">
+      <view class="card watercolor-card art-list">
         <text class="title">按医嘱建立每日服药计划</text>
         <input v-model="planTimes" placeholder="每日时间，如 08:00,20:00" />
         <input v-model="planQuantity" type="number" placeholder="每次数量（当前库存单位）" />
@@ -48,7 +49,7 @@
         <button :disabled="busy || !verifiedStock" @click="savePlan">保存计划</button>
         <button @click="goManagement">查看待办、执行率与微信订阅</button>
       </view>
-      <view class="card">
+      <view class="card watercolor-card art-list">
         <text class="title">说明书与药品资料</text>
         <text>已审核资料按药名、厂家、规格、批准文号分别核对；“完全匹配”仅表示身份字段一致，不代表百科变成正式说明书。部分匹配或冲突资料不能当作本药依据。</text>
         <text>{{ knowledgeMessage }}</text>
@@ -69,6 +70,7 @@
         </view>
       </view>
     </template>
+    </view>
   </view>
 </template>
 
@@ -237,8 +239,10 @@ export default {
 </script>
 
 <style scoped>
-.page { padding: 32rpx; padding-top: calc(var(--status-bar-height) + 32rpx); background: #F4F7F5; min-height: 100vh; }
-.card { margin-top: 24rpx; padding: 28rpx; border-radius: 20rpx; background: white; border: 1rpx solid #DDE7E1; }
+.page { position: relative; min-height: 100vh; background: #F7F5EE; }
+.page-content { padding: 0 28rpx 48rpx; }
+.card { box-shadow: 0 12rpx 28rpx rgba(23, 63, 53, 0.05); }
+.card { margin-top: 24rpx; padding: 28rpx; border-radius: 24rpx; background: rgba(255, 255, 255, 0.88); border: 1rpx solid rgba(255, 255, 255, 0.9); box-shadow: 0 10rpx 24rpx rgba(31, 72, 55, 0.07); }
 .title { font-size: 34rpx; font-weight: bold; color: #17231F; }
 text { display: block; margin-bottom: 16rpx; line-height: 1.6; word-break: break-all; }
 button { margin-top: 16rpx; font-size: 28rpx; }

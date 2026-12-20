@@ -1,20 +1,14 @@
 <template>
-  <view class="page-container">
-    <view class="custom-nav">
-      <view class="status-bar"></view>
-      <view class="nav-content">
-        <view class="nav-back" hover-class="nav-back-hover" @tap.stop="goBack"><text class="nav-back-icon">‹</text></view>
-        <text class="nav-title">{{ editingId ? '编辑诊疗记录' : '录入诊疗记录' }}</text>
-      </view>
-    </view>
+  <view class="page-container watercolor-page page-records">
+    <app-header :title="editingId ? '编辑诊疗记录' : '录入诊疗记录'" back @back="goBack" />
 
     <view class="page-content">
-      <view v-if="loading" class="state-card">正在加载诊疗记录…</view>
-      <view v-else-if="loadError" class="state-card">
+      <view v-if="loading" class="state-card watercolor-card art-notice">正在加载诊疗记录…</view>
+      <view v-else-if="loadError" class="state-card watercolor-card art-notice">
         <text>{{ loadError }}</text>
         <button @click="loadVisit">重试</button>
       </view>
-      <view v-else class="form-card">
+      <view v-else class="form-card watercolor-card art-form">
         <text class="form-intro">填写本次就诊信息。请按病历或医生原话记录，涉及用药不会自动变更药箱。</text>
         <view class="form-field">
           <text class="field-label">就诊日期 <text class="required">*</text></text>
@@ -105,15 +99,16 @@ export default {
 </script>
 
 <style scoped>
-.page-container { min-height: 100vh; background: #F4F7F5; }
-.custom-nav { position: fixed; top: 0; left: 0; right: 0; z-index: 999; background: rgba(244,247,245,.96); border-bottom: 1rpx solid #DDE7E1; }
+.page-container { position: relative; min-height: 100vh; background: #F7F5EE; }
+.page-container > app-header, .page-container > .page-content { position: relative; z-index: 1; }
+.custom-nav { position: fixed; top: 0; left: 0; right: 0; z-index: 999; background: rgba(247,245,238,.32); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-bottom: 1rpx solid rgba(15,82,75,.08); }
 .status-bar { height: var(--status-bar-height); }
 .nav-content { position: relative; height: 100rpx; display: flex; align-items: center; justify-content: center; padding: 0 32rpx; }
 .nav-back { position: absolute; left: 16rpx; z-index: 2; width: 88rpx; height: 88rpx; display: flex; align-items: center; justify-content: center; }
 .nav-back-hover { opacity: .65; }
 .nav-back-icon { font-size: 56rpx; color: #17231F; line-height: 1; }
 .nav-title { font-size: 34rpx; color: #17231F; font-weight: 700; }
-.page-content { padding: calc(var(--status-bar-height) + 120rpx) 28rpx 56rpx; }
+.page-content { padding: 20rpx 28rpx 56rpx; }
 .form-card, .state-card { padding: 30rpx; border-radius: 20rpx; background: #FFFFFF; border: 1rpx solid #DDE7E1; }
 .form-intro { display: block; margin-bottom: 24rpx; color: #71817A; font-size: 24rpx; line-height: 1.6; }
 .form-field { margin-top: 22rpx; }

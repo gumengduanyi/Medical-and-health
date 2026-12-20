@@ -1,20 +1,13 @@
 <template>
-  <view class="page-container">
-    <view class="custom-nav">
-      <view class="status-bar"></view>
-      <view class="nav-content">
-        <view class="nav-back" @click="goBack"><text class="nav-back-icon">‹</text></view>
-        <text class="nav-title">{{ pageTitle }}</text>
-        <view class="nav-placeholder"></view>
-      </view>
-    </view>
+  <view class="page-container watercolor-page" :class="isMedicineMode ? 'medicine-page page-cabinet' : 'page-records'">
+    <app-header :title="pageTitle" back @back="goBack" />
 
     <view class="page-content with-action-bar">
       <!-- 档案智能录入 -->
       <template v-if="!isMedicineMode">
         <text class="page-desc">填写报告信息并上传图片，识别后核对再入库。</text>
 
-        <view class="form-card">
+        <view class="form-card watercolor-card art-form">
           <text class="section-title">基本信息</text>
           <view class="form-row">
             <text class="form-label">名称</text>
@@ -53,7 +46,7 @@
           </view>
         </view>
 
-        <view class="form-card">
+        <view class="form-card watercolor-card art-form">
           <view class="section-head">
             <text class="section-title">图片</text>
             <text class="section-tip">支持拍照或从相册选择</text>
@@ -89,7 +82,7 @@
           </view>
         </view>
 
-        <view class="form-card">
+        <view class="form-card watercolor-card art-form">
           <view class="section-head">
             <text class="section-title">报告文件</text>
             <text class="add-file-btn" @click="pickFile">+ 添加文件</text>
@@ -111,7 +104,7 @@
       <template v-else>
         <text class="page-desc">{{ pageDesc }}</text>
 
-        <view class="form-card">
+        <view class="form-card watercolor-card art-form">
           <view class="section-head">
             <text class="section-title">药品图片</text>
             <text class="section-tip">支持拍照或从相册选择</text>
@@ -150,7 +143,7 @@
         </view>
       </template>
 
-      <view class="result-card" v-if="scanResult && !isMedicineMode">
+      <view class="result-card watercolor-card art-list" v-if="scanResult && !isMedicineMode">
         <view class="section-head">
           <text class="section-title">识别预览</text>
           <text class="confidence">置信度 {{ confidence }}%</text>
@@ -177,15 +170,15 @@
             </view>
           </view>
         </scroll-view>
-        <view class="notice-box">请重点核对异常指标、日期和医院名称。确认后会同步到健康档案。</view>
+        <view class="notice-box watercolor-card art-notice">请重点核对异常指标、日期和医院名称。确认后会同步到健康档案。</view>
       </view>
 
       <template v-if="isMedicineMode">
-        <view v-if="loading || loadError" class="form-card load-card">
+        <view v-if="loading || loadError" class="form-card load-card watercolor-card art-notice">
           <text>{{ loadError || '正在加载药品…' }}</text>
           <button v-if="loadError" @click="loadMedicine">重试</button>
         </view>
-        <view v-else class="form-card">
+        <view v-else class="form-card watercolor-card art-form">
           <text class="section-title">{{ batchOf ? '新建批次信息' : medicineId ? '药品信息' : '基础信息' }}</text>
           <text v-if="batchOf" class="form-hint">新批次不会覆盖当前批次；请填写对应有效期和库存。</text>
           <view class="medicine-form-item"><text class="medicine-form-label">药品名称</text><input v-model="medicine.name" placeholder="如：阿司匹林肠溶片" /></view>
@@ -199,7 +192,7 @@
           <view class="medicine-form-item"><text class="medicine-form-label">有效期</text><input v-model="medicine.expire" placeholder="如：2027-12-10" /></view>
         </view>
 
-        <view class="form-card leaflet-card">
+        <view class="form-card leaflet-card watercolor-card art-form">
           <text class="section-title">说明书资料（可选）</text>
           <text class="form-hint">OCR 后自动按药名、规格和厂家查找并读取来源；身份匹配且个人用法为空时显示参考用法，不写入个人医嘱或服药计划。下方手动填写的资料保存后仍需审核。</text>
           <button class="leaflet-lookup" :disabled="leafletLoading || !medicine.name.trim()" @click="findLeaflet">{{ leafletLoading ? '查找中…' : '按药名、规格和厂家查找说明书来源' }}</button>
@@ -215,7 +208,7 @@
             <textarea v-model="leafletSections[sectionName]" class="leaflet-textarea" maxlength="20000" auto-height :placeholder="'请核对来源后手动填写' + sectionName" />
           </view>
         </view>
-        <view class="notice-box medicine-safety-note">保存前核对药品身份和库存数量；旧百分比库存不能换算为实际数量。系统仅核查库存、有效期与身份资料，不执行医学风险评估。</view>
+        <view class="notice-box medicine-safety-note watercolor-card art-notice">保存前核对药品身份和库存数量；旧百分比库存不能换算为实际数量。系统仅核查库存、有效期与身份资料，不执行医学风险评估。</view>
       </template>
 
     </view>
@@ -240,6 +233,7 @@ import { hasPendingOcr, resumePendingOcr, scanMedicine, scanReport } from '@/ser
 import { submitReport as submitReportApi } from '@/services/modules/health.service.js'
 import { createMedicine, getMedicine, updateMedicine, createMedicineBatch } from '@/services/modules/medicine.service.js'
 import { discoverLeaflet, saveLeafletDraft } from '@/services/modules/leaflet.service.js'
+import { safeNavigateBack } from '@/utils/router.js'
 
 const CATEGORIES = ['体检报告', '门诊报告', '住院报告', '急诊报告', '其他报告']
 
@@ -327,7 +321,7 @@ export default {
     scanDesc() { return '请只拍摄一个药盒，尽量使药名、规格及厂家清晰可见；未识别的侧面信息可核对后手动补充。不使用裸片、货架或招牌照片。' }
   },
   methods: {
-    goBack() { uni.navigateBack() },
+    goBack() { safeNavigateBack(this.isMedicineMode ? '/pages/medication/medication' : '/pages/health_records/health_records') },
     async resumePendingOcr() {
       if (!hasPendingOcr(this.sourceType)) return
       uni.showLoading({ title: '恢复识别' })

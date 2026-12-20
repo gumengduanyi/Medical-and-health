@@ -54,9 +54,46 @@ test('family page is registered under its actual subpackage source path', () => 
   const pages = JSON.parse(fs.readFileSync(path.join(__dirname, '../pages.json'), 'utf8'))
   const familyPackage = pages.subPackages.find(item => item.root === 'pages-sub')
   assert.equal(familyPackage.pages.some(page => page.path === 'family_members/family_members'), true)
+  assert.equal(familyPackage.pages.find(page => page.path === 'family_members/family_members').style.navigationStyle, 'custom')
   assert.equal(pages.pages.some(page => page.path === 'family_members/family_members'), false)
   const mine = fs.readFileSync(path.join(__dirname, '../pages/mine/mine.vue'), 'utf8')
   assert.match(mine, /\/pages-sub\/family_members\/family_members/)
+})
+
+test('family page uses shared header with a profile fallback and distinct card backgrounds', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../pages-sub/family_members/family_members.vue'), 'utf8')
+  assert.match(source, /<app-header title="家庭档案" back @back="goBack"/)
+  assert.match(source, /safeNavigateBack\('\/pages\/mine\/mine'\)/)
+  assert.match(source, /watercolor-page page-mine/)
+  assert.match(source, /watercolor-card art-list/)
+  assert.match(source, /watercolor-card art-form/)
+  assert.doesNotMatch(source, /card-pattern-layer|subpage-pattern|glass-tab-pattern/)
+})
+
+test('profile member switch reopens the home page and restores the previous member if navigation fails', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../pages/mine/mine.vue'), 'utf8')
+  const script = source.match(/<script>([\s\S]*?)<\/script>/)[1]
+    .replace(/^import .*$/gm, '').replace('export default', 'module.exports =')
+  let active = ''
+  let navigation
+  const context = {
+    module: { exports: {} }, FloatingAction: {}, ProgressRing: {},
+    getActiveMemberId: () => active, getAuthSessionRevision: () => 1,
+    selectHealthMember: id => { active = id },
+    uni: { reLaunch(options) { navigation = options } }
+  }
+  vm.runInNewContext(script, context)
+  const state = { auth: { isLoggedIn: true }, switchingMember: false }
+  const choose = context.module.exports.methods.chooseMember.bind(state)
+  choose({ id: 'self', is_self: true })
+  assert.equal(navigation, undefined)
+  choose({ id: 'child', is_self: false })
+  assert.equal(active, 'child')
+  assert.equal(navigation.url, '/pages/index/index')
+  navigation.fail()
+  assert.equal(active, '')
+  assert.equal(state.switchingMember, false)
+  assert.match(state.memberError, /切换失败/)
 })
 
 test('public requests attach neither member selection nor auth token', async () => {

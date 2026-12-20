@@ -1,11 +1,12 @@
 <template>
-  <view class="page">
-    <button size="mini" @click="goBack">返回</button>
-    <view class="card"><text class="title">药箱管理中心</text><text>按医嘱手动建计划。未打卡不自动扣库存，不自动补服；已过期和待核对库存不参与默认扣减。</text></view>
-    <view v-if="loading" class="card">加载中…</view>
-    <view v-else-if="error" class="card">{{ error }}<button @click="load">重试</button></view>
+  <view class="page watercolor-page page-cabinet">
+    <app-header title="药箱管理" back @back="goBack" />
+    <view class="page-content">
+    <view class="card watercolor-card art-list"><text class="title">药箱管理中心</text><text>按医嘱手动建计划。未打卡不自动扣库存，不自动补服；已过期和待核对库存不参与默认扣减。</text></view>
+    <view v-if="loading" class="card watercolor-card art-list">加载中…</view>
+    <view v-else-if="error" class="card watercolor-card art-list">{{ error }}<button @click="load">重试</button></view>
     <template v-else>
-      <view class="card">
+      <view class="card watercolor-card art-list">
         <text class="title">提醒中心</text>
         <text>{{ notificationMessage }}</text>
         <button size="mini" @click="load">刷新提醒与状态</button>
@@ -14,7 +15,7 @@
         <view v-for="(reminder, index) in overview.reminders || []" :key="index"><text>{{ reminder.name }}：{{ reminder.message || reminderLabel(reminder) }}</text></view>
         <text v-if="!(overview.reminders || []).length">当前没有库存或有效期提醒。</text>
       </view>
-      <view class="card">
+      <view class="card watercolor-card art-list">
         <text class="title">服药待办与真实执行率</text>
         <view class="row"><input v-model="taskDate" placeholder="YYYY-MM-DD" /><button size="mini" @click="load">查询日期</button></view>
         <text>已打卡 {{ adherence.taken || 0 }}／应打卡 {{ adherence.total || 0 }}；漏服 {{ adherence.missed || 0 }}；执行率 {{ rateLabel }}</text>
@@ -27,7 +28,7 @@
         </view>
         <text v-if="!(overview.tasks || []).length">此日期没有服药计划。</text>
       </view>
-      <view class="card">
+      <view class="card watercolor-card art-list">
         <text class="title">说明书人工审核</text>
         <text>{{ leafletReviewMessage }}</text>
         <button size="mini" :disabled="leafletReviewLoading || busy" @click="loadLeafletReviews">刷新待审核列表</button>
@@ -45,7 +46,7 @@
         </view>
         <text v-if="!leafletReviewLoading && !pendingLeaflets.length">暂无待审核说明书。</text>
       </view>
-      <view class="card">
+      <view class="card watercolor-card art-list">
         <text class="title">同药多批次</text>
         <text>只有药名、厂家、规格、批准文号及库存单位一致的记录才按同药管理；资料不足时不自动合并。</text>
         <view v-for="group in overview.groups || []" :key="group.id" class="entry">
@@ -57,7 +58,7 @@
         </view>
         <text v-if="!(overview.groups || []).length">暂无药品，返回药箱录入。</text>
       </view>
-      <view class="card">
+      <view class="card watercolor-card art-list">
         <text class="title">已有计划</text>
         <view v-for="plan in overview.plans || []" :key="plan.id" class="entry">
           <text>{{ plan.name }} · {{ (plan.times || []).join('、') }} · 每次 {{ plan.quantity }} {{ plan.unit }}</text>
@@ -65,7 +66,7 @@
           <button :disabled="busy" @click="togglePlan(plan)">{{ plan.active ? '暂停计划' : '恢复计划' }}</button>
         </view>
       </view>
-      <view class="card">
+      <view class="card watercolor-card art-list">
         <text class="title">历史无主数据认领</text>
         <text>仅管理员可查看并明确认领未归属记录，不会把旧数据自动分配给任意登录用户。</text>
         <button :disabled="busy" @click="loadLegacy">查询可认领记录</button>
@@ -73,6 +74,7 @@
         <view v-for="item in legacy" :key="item.id" class="entry"><text>{{ item.name }} · {{ item.expire }}</text><button :disabled="busy" @click="claim(item)">确认认领到当前账户</button></view>
       </view>
     </template>
+    </view>
   </view>
 </template>
 
@@ -203,8 +205,10 @@ export default {
 }
 </script>
 <style scoped>
-.page { padding: 28rpx; padding-top: calc(var(--status-bar-height) + 28rpx); min-height: 100vh; background: #F4F7F5; }
-.card { padding: 28rpx; margin-top: 24rpx; background: #FFF; border: 1rpx solid #DDE7E1; border-radius: 18rpx; }
+.page { position: relative; min-height: 100vh; background: #F7F5EE; }
+.page-content { padding: 0 28rpx 48rpx; }
+.card { box-shadow: 0 12rpx 28rpx rgba(23, 63, 53, 0.05); }
+.card { padding: 28rpx; margin-top: 24rpx; background: rgba(255, 255, 255, 0.88); border: 1rpx solid rgba(255, 255, 255, 0.9); border-radius: 24rpx; box-shadow: 0 10rpx 24rpx rgba(31, 72, 55, 0.07); }
 text { display: block; line-height: 1.6; margin-bottom: 14rpx; }
 .title { font-size: 32rpx; font-weight: bold; }
 .entry { margin-top: 24rpx; padding-top: 20rpx; border-top: 1rpx solid #DDE7E1; }

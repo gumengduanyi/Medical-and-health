@@ -1,10 +1,13 @@
 {
+  "easycom": {
+    "custom": { "^app-header$": "@/components/AppHeader.vue" }
+  },
   "pages": [
     {
       "path": "pages/index/index",
       "style": { 
         "navigationStyle": "custom",
-        "navigationBarTextStyle": "white"
+        "navigationBarTextStyle": "black"
       }
     },
     {
@@ -18,37 +21,37 @@
       "path": "pages/health_records/health_records",
       "style": { 
         "navigationStyle": "custom",
-        "navigationBarTextStyle": "white"
+        "navigationBarTextStyle": "black"
       }
     },
     {
       "path": "pages/report_library/report_library",
       "style": {
         "navigationStyle": "custom",
-        "navigationBarTextStyle": "white"
+        "navigationBarTextStyle": "black"
       }
     },
     {
       "path": "pages/report_detail/report_detail",
-      "style": { "navigationStyle": "custom", "navigationBarTextStyle": "white" }
+      "style": { "navigationStyle": "custom", "navigationBarTextStyle": "black" }
     },
     {
       "path": "pages/visit_records/visit_records",
       "style": {
         "navigationStyle": "custom",
-        "navigationBarTextStyle": "white"
+        "navigationBarTextStyle": "black"
       }
     },
     {
       "path": "pages/mine/mine",
       "style": { 
         "navigationStyle": "custom",
-        "navigationBarTextStyle": "white"
+        "navigationBarTextStyle": "black"
       }
     },
     {
       "path": "pages/scan_upload/scan_upload",
-      "style": { "navigationStyle": "custom", "navigationBarTextStyle": "white" }
+      "style": { "navigationStyle": "custom", "navigationBarTextStyle": "black" }
     }
   ],
   "subPackages": [
@@ -57,31 +60,31 @@
       "pages": [
         {
           "path": "health_info/health_info",
-          "style": { "navigationStyle": "custom", "navigationBarTextStyle": "white" }
+          "style": { "navigationStyle": "custom", "navigationBarTextStyle": "black" }
         },
         {
           "path": "ocr_scan/ocr_scan",
-          "style": { "navigationStyle": "custom", "navigationBarTextStyle": "white" }
+          "style": { "navigationStyle": "custom", "navigationBarTextStyle": "black" }
         },
         {
           "path": "medicine_manage/medicine_manage",
-          "style": { "navigationStyle": "custom", "navigationBarTextStyle": "white" }
+          "style": { "navigationStyle": "custom", "navigationBarTextStyle": "black" }
         },
         {
           "path": "medicine_detail/medicine_detail",
-          "style": { "navigationStyle": "custom", "navigationBarTextStyle": "white" }
+          "style": { "navigationStyle": "custom", "navigationBarTextStyle": "black" }
         },
         {
           "path": "visit_form/visit_form",
-          "style": { "navigationStyle": "custom", "navigationBarTextStyle": "white" }
+          "style": { "navigationStyle": "custom", "navigationBarTextStyle": "black" }
         },
         {
           "path": "ai_chat/ai_chat",
-          "style": { "navigationStyle": "custom", "navigationBarTextStyle": "white" }
+          "style": { "navigationStyle": "custom", "navigationBarTextStyle": "black" }
         },
         {
           "path": "family_members/family_members",
-          "style": { "navigationBarTitleText": "家庭档案" }
+          "style": { "navigationStyle": "custom", "navigationBarTextStyle": "black", "navigationBarTitleText": "家庭档案" }
         }
       ]
     }
@@ -105,34 +108,34 @@
     }
   },
   "tabBar": {
-    "color": "#71817A",
-    "selectedColor": "#0E9F8E",
-    "backgroundColor": "#FFFFFF",
+    "color": "#65746E",
+    "selectedColor": "#087486",
+    "backgroundColor": "#F7F5EE",
     "borderStyle": "white",
     "list": [
       {
         "pagePath": "pages/index/index",
         "text": "首页",
-        "iconPath": "static/icons/home.png",
-        "selectedIconPath": "static/icons/home-active.png"
+        "iconPath": "static/icons/dashboard/tab-home.png",
+        "selectedIconPath": "static/icons/dashboard/tab-home-active.png"
       },
       {
         "pagePath": "pages/medication/medication",
         "text": "药箱",
-        "iconPath": "static/icons/medicine.png",
-        "selectedIconPath": "static/icons/medicine-active.png"
+        "iconPath": "static/icons/dashboard/tab-kit.png",
+        "selectedIconPath": "static/icons/dashboard/tab-kit-active.png"
       },
       {
         "pagePath": "pages/health_records/health_records",
         "text": "档案",
-        "iconPath": "static/icons/record.png",
-        "selectedIconPath": "static/icons/record-active.png"
+        "iconPath": "static/icons/dashboard/tab-folder.png",
+        "selectedIconPath": "static/icons/dashboard/tab-folder-active.png"
       },
       {
         "pagePath": "pages/mine/mine",
         "text": "我的",
-        "iconPath": "static/icons/mine.png",
-        "selectedIconPath": "static/icons/mine-active.png"
+        "iconPath": "static/icons/dashboard/tab-person.png",
+        "selectedIconPath": "static/icons/dashboard/tab-person-active.png"
       }
     ]
   }

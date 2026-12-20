@@ -1,6 +1,7 @@
 <template>
   <view
     class="fab-view"
+    aria-label="AI 问答"
     :style="fabStyle"
     @touchstart.stop="onTouchStart"
     @touchmove.stop.prevent="onTouchMove"
@@ -8,8 +9,7 @@
     @tap.stop="handleTap"
   >
     <view class="fab-core">
-      <view class="fab-glow"></view>
-      <text class="fab-main">AI</text>
+      <image class="fab-icon" src="/static/icons/dashboard/ai.png" mode="aspectFit" />
     </view>
   </view>
 </template>
@@ -159,28 +159,13 @@ export default {
   width: 108rpx;
   height: 108rpx;
   border-radius: 50%;
-  background: linear-gradient(135deg, #10B981 0%, #0D9488 58%, #2563EB 100%);
-  box-shadow: 0 16rpx 36rpx rgba(13, 148, 136, 0.35);
+  background: linear-gradient(145deg, #1699A4, #146792);
+  box-shadow: 0 12rpx 28rpx rgba(17, 113, 95, 0.3);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   border: 6rpx solid rgba(255, 255, 255, 0.86);
 }
-.fab-glow {
-  position: absolute;
-  top: 16rpx;
-  right: 20rpx;
-  width: 18rpx;
-  height: 18rpx;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.8);
-}
-.fab-main {
-  font-size: 30rpx;
-  line-height: 1;
-  color: #FFFFFF;
-  font-weight: 800;
-  letter-spacing: 1rpx;
-}
+.fab-icon { width: 58rpx; height: 58rpx; }
 </style>

@@ -1,16 +1,9 @@
 <template>
-  <view class="page-container">
-    <view class="custom-nav">
-      <view class="status-bar"></view>
-      <view class="nav-content">
-        <view class="nav-back" @click="goBack"><text class="nav-back-icon">‹</text></view>
-        <text class="nav-title">{{ medicineId ? '编辑药品' : batchOf ? '新建药品批次' : '药品录入' }}</text>
-        <view class="nav-placeholder"></view>
-      </view>
-    </view>
+  <view class="page-container watercolor-page page-cabinet">
+    <app-header :title="medicineId ? '编辑药品' : batchOf ? '新建药品批次' : '药品录入'" back @back="goBack" />
 
     <view class="page-content">
-    <view class="form-card">
+    <view class="form-card watercolor-card art-form">
       <text class="card-title">拍照识别或直接填写</text>
       <text class="batch-note">识别药名后自动按当前药名、规格和厂家查询说明书；三项均匹配且个人用药用法未填写时显示参考用法。请核对药盒，缺失身份项、个人医嘱、库存及有效期仍手动填写。</text>
       <button class="scan-btn" :disabled="isSubmitting" @click="scanMedicineImage">拍摄／选择药品图片</button>
@@ -20,7 +13,7 @@
       <ocr-region-candidates :regions="localRecognition" />
     </view>
 
-    <view class="form-card leaflet-card">
+    <view class="form-card leaflet-card watercolor-card art-form">
       <text class="card-title">说明书资料（可选）</text>
       <text class="batch-note">OCR 后自动查找并读取经域名筛选的企业或监管来源，核验身份后显示参考用法，不写入个人医嘱或服药计划。下方章节编辑与草稿保存需另行操作，审核通过前不会进入 AI 知识库；说明书用法用量不等于个人医嘱。</text>
       <button class="leaflet-lookup" :disabled="leafletLoading || !medicine.name.trim()" @click="findLeaflet">{{ leafletLoading ? '查找中…' : '查找说明书来源' }}</button>
@@ -52,7 +45,7 @@
     </view>
 
     <view v-if="loading || loadError" class="ai-card">{{ loadError || '正在加载…' }}<button v-if="loadError" @click="loadMedicine">重试</button></view>
-    <view v-if="!loading && !loadError" class="form-card">
+    <view v-if="!loading && !loadError" class="form-card watercolor-card art-form">
       <text class="card-title">{{ batchOf ? '新建批次信息' : '基础信息' }}</text>
       <text v-if="batchOf" class="batch-note">这是一个独立新批次，不会给当前批次补货。请填写与药品身份一致的名称、规格、厂家和批准文号，再填写本批次库存、有效期和批号。</text>
       <view class="form-item"><text class="label">药品名称</text><input v-model="medicine.name" placeholder="如：阿司匹林肠溶片" /></view>
@@ -354,15 +347,16 @@ export default {
 </script>
 
 <style scoped>
-.page-container { min-height: 100vh; background: #F4F7F5; }
-.custom-nav { position: fixed; top: 0; left: 0; right: 0; z-index: 999; background: rgba(244, 247, 245, 0.92); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-bottom: 1rpx solid #DDE7E1; }
+.page-container { position: relative; min-height: 100vh; background: #F7F5EE; }
+.page-container > .app-header, .page-container > .page-content { position: relative; z-index: 1; }
+.custom-nav { position: fixed; top: 0; left: 0; right: 0; z-index: 999; background: rgba(247, 245, 238, 0.32); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-bottom: 1rpx solid rgba(15, 82, 75, 0.08); }
 .status-bar { height: var(--status-bar-height); }
 .nav-content { height: 100rpx; padding: 0 32rpx; display: flex; align-items: center; justify-content: space-between; }
 .nav-back { width: 60rpx; height: 60rpx; display: flex; align-items: center; justify-content: center; }
 .nav-back-icon { font-size: 56rpx; color: #17231F; font-weight: 300; line-height: 1; }
 .nav-placeholder { width: 60rpx; }
 .nav-title { position: absolute; left: 50%; transform: translateX(-50%); font-size: 36rpx; font-weight: 700; color: #17231F; }
-.page-content { padding: 32rpx; padding-top: calc(var(--status-bar-height) + 100rpx + 32rpx); padding-bottom: 80rpx; }
+.page-content { padding: 32rpx; padding-top: 32rpx; padding-bottom: 80rpx; }
 
 .form-card, .ai-card { padding: 32rpx; border-radius: 22rpx; background: #FFFFFF; border: 1rpx solid #DDE7E1; box-shadow: 0 10rpx 24rpx rgba(31, 72, 55, 0.05); }.form-card + .form-card, .form-card + .ai-card { margin-top: 24rpx; }.batch-note { display: block; margin-top: 16rpx; color: #50605A; font-size: 25rpx; line-height: 1.55; }
 .card-title, .ai-title { display: block; font-size: 30rpx; color: #17231F; font-weight: 700; }
